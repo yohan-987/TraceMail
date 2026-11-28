@@ -30,6 +30,8 @@ import { cn } from '@/lib/utils';
 import { getEmail as fetchEmailDetails } from '@/api/api';
 import { mapApiEmailToUiEmail } from '@/api/emailMapper';
 import { classificationBadge, normalizeAuthResult, scoreText, verdictView } from '@/lib/verdict';
+import { DetailLoadError } from '@/components/DetailLoadError';
+import { useRouteEmailId } from '@/lib/useRouteEmailId';
 
 // --- TYPES ---
 interface BackendEmailDetail {
@@ -257,14 +259,18 @@ export function ForensicsPage() {
   const [forensicsSelectedEmailId, setForensicsSelectedEmailId] = useState<string | null>(
     (location.state as { emailId?: string } | null)?.emailId ?? null
   );
+  useRouteEmailId(setForensicsSelectedEmailId);
   const [activeTab, setActiveTab] = useState<string>('headers');
 
   const [activeEmail, setActiveEmail] = useState<MappedForensicEmail | null>(null);
   const [isLoadingDetails, setIsLoadingDetails] = useState(false);
   const [detailsError, setDetailsError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     if (!forensicsSelectedEmailId) {
+      setIsLoadingDetails(false);
+      setDetailsError(null);
       setActiveEmail(null);
       return;
     }
@@ -287,7 +293,7 @@ export function ForensicsPage() {
     return () => {
       cancelled = true;
     };
-  }, [forensicsSelectedEmailId]);
+  }, [forensicsSelectedEmailId, reloadKey]);
 
   const handleInvestigate = (email: any) => {
     setForensicsSelectedEmailId(email.id);
@@ -312,9 +318,11 @@ export function ForensicsPage() {
           Fetching forensic details...
         </div>
       ) : detailsError ? (
-        <div className="flex items-center justify-center h-[500px] w-full text-accent-500 font-mono text-sm">
-          Error: {detailsError}
-        </div>
+        <DetailLoadError
+          message={detailsError}
+          onRetry={() => setReloadKey((k) => k + 1)}
+          onBack={() => setForensicsSelectedEmailId(null)}
+        />
       ) : !activeEmail ? (
         <InvestigationWorkspace onInvestigate={handleInvestigate} renderPreview={renderForensicsPreview as any} />
       ) : (

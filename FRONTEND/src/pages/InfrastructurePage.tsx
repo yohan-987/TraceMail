@@ -18,6 +18,8 @@ import {
 } from '@/api/api';
 import { InfrastructureMap } from '@/components/InfrastructureMap';
 import { type InfraNode, type InfraEdge, type MappedGeoEntry, geoValue } from '@/types/infrastructure';
+import { DetailLoadError } from '@/components/DetailLoadError';
+import { useRouteEmailId } from '@/lib/useRouteEmailId';
 
 const nodeIcons: Record<string, typeof Server> = {
   ip: Server,
@@ -161,6 +163,7 @@ export function InfrastructurePage() {
   const [infrastructureSelectedEmailId, setInfrastructureSelectedEmailId] = useState<string | null>(
     (location.state as { emailId?: string } | null)?.emailId ?? null
   );
+  useRouteEmailId(setInfrastructureSelectedEmailId);
 
   const [activeEmailData, setActiveEmailData] = useState<any | null>(null);
   const [mappedInfra, setMappedInfra] = useState<{ geoData: MappedGeoEntry[], infraNodes: InfraNode[], infraEdges: InfraEdge[] }>({
@@ -168,6 +171,7 @@ export function InfrastructurePage() {
   });
   const [isLoadingDetails, setIsLoadingDetails] = useState(false);
   const [detailsError, setDetailsError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
   // Batch 5B — real campaign/correlation data, fetched separately from
   // the detail record so a failure here never blocks the rest of the
   // infrastructure view.
@@ -179,6 +183,8 @@ export function InfrastructurePage() {
 
   useEffect(() => {
     if (!infrastructureSelectedEmailId) {
+      setIsLoadingDetails(false);
+      setDetailsError(null);
       setActiveEmailData(null);
       setMappedInfra({ geoData: [], infraNodes: [], infraEdges: [] });
       setRelatedEmails(null);
@@ -227,7 +233,7 @@ export function InfrastructurePage() {
     return () => {
       cancelled = true;
     };
-  }, [infrastructureSelectedEmailId]);
+  }, [infrastructureSelectedEmailId, reloadKey]);
 
   const handleInvestigate = (emailId: string) => {
     setInfrastructureSelectedEmailId(emailId);
@@ -261,9 +267,11 @@ export function InfrastructurePage() {
           Mapping infrastructure...
         </div>
       ) : detailsError ? (
-        <div className="flex items-center justify-center h-[500px] w-full text-accent-500 font-mono text-sm">
-          Error: {detailsError}
-        </div>
+        <DetailLoadError
+          message={detailsError}
+          onRetry={() => setReloadKey((k) => k + 1)}
+          onBack={() => setInfrastructureSelectedEmailId(null)}
+        />
       ) : !activeEmailData ? (
         <InvestigationWorkspace onInvestigate={(e: any) => handleInvestigate(e.id)} renderPreview={renderInfrastructurePreview} />
       ) : (

@@ -26,6 +26,7 @@ import {
   verdictView,
 } from '@/lib/verdict';
 import { cn } from '@/lib/utils';
+import { useRouteEmailId } from '@/lib/useRouteEmailId';
 
 export function InvestigationPage() {
   // Locally-owned selection — this page's own `investigationSelectedEmailId`.
@@ -34,6 +35,7 @@ export function InvestigationPage() {
   const [investigationSelectedEmailId, setInvestigationSelectedEmailId] = useState<string | null>(
     (location.state as { emailId?: string } | null)?.emailId ?? null
   );
+  useRouteEmailId(setInvestigationSelectedEmailId);
 
   const summaryEmail = useMemo(() => getEmail(investigationSelectedEmailId), [getEmail, investigationSelectedEmailId]);
 

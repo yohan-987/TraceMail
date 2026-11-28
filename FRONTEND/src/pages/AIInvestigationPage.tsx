@@ -62,6 +62,8 @@ import {
   type LevelTone,
   type ResolvedRiskDimensions,
 } from '@/lib/investigationView';
+import { DetailLoadError } from '@/components/DetailLoadError';
+import { useRouteEmailId } from '@/lib/useRouteEmailId';
 
 // Prompt 12 — AI Investigation UI/UX redesign.
 //
@@ -161,13 +163,17 @@ export function AIInvestigationPage() {
   const [aiSelectedEmailId, setAiSelectedEmailId] = useState<string | null>(
     (location.state as { emailId?: string } | null)?.emailId ?? null
   );
+  useRouteEmailId(setAiSelectedEmailId);
 
   const [activeEmailData, setActiveEmailData] = useState<any | null>(null);
   const [isLoadingDetails, setIsLoadingDetails] = useState(false);
   const [detailsError, setDetailsError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     if (!aiSelectedEmailId) {
+      setIsLoadingDetails(false);
+      setDetailsError(null);
       setActiveEmailData(null);
       setDetailsError(null);
       return;
@@ -201,7 +207,7 @@ export function AIInvestigationPage() {
     return () => {
       cancelled = true;
     };
-  }, [aiSelectedEmailId]);
+  }, [aiSelectedEmailId, reloadKey]);
 
   const handleInvestigate = (emailId: string) => {
     setAiSelectedEmailId(emailId);
@@ -245,9 +251,11 @@ export function AIInvestigationPage() {
           Loading model-assisted analysis...
         </div>
       ) : detailsError ? (
-        <div className="flex items-center justify-center h-[500px] w-full text-accent-500 font-mono text-sm">
-          Error: {detailsError}
-        </div>
+        <DetailLoadError
+          message={detailsError}
+          onRetry={() => setReloadKey((k) => k + 1)}
+          onBack={() => setAiSelectedEmailId(null)}
+        />
       ) : !activeEmailData ? (
         <InvestigationWorkspace
           onInvestigate={(email: any) => handleInvestigate(email.id)}

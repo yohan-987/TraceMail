@@ -11,6 +11,8 @@ import {
 } from '@/components/InvestigationWorkspace';
 import { cn } from '@/lib/utils';
 import { getEmail as fetchEmailDetails } from '@/api/api';
+import { DetailLoadError } from '@/components/DetailLoadError';
+import { useRouteEmailId } from '@/lib/useRouteEmailId';
 
 const IOC_TYPES = ['IP', 'Domain', 'URL', 'Hash', 'Email'] as const;
 type IocType = (typeof IOC_TYPES)[number];
@@ -243,6 +245,7 @@ export function IndicatorsPage() {
   const [indicatorsSelectedEmailId, setIndicatorsSelectedEmailId] = useState<string | null>(
     (location.state as { emailId?: string } | null)?.emailId ?? null
   );
+  useRouteEmailId(setIndicatorsSelectedEmailId);
   const [filter, setFilter] = useState<string>('ALL');
   const [query, setQuery] = useState('');
   const [drawerIoc, setDrawerIoc] = useState<ThreatIndicator | null>(null);
@@ -251,9 +254,12 @@ export function IndicatorsPage() {
   const [liveIndicators, setLiveIndicators] = useState<ThreatIndicator[]>([]);
   const [isLoadingDetails, setIsLoadingDetails] = useState(false);
   const [detailsError, setDetailsError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     if (!indicatorsSelectedEmailId) {
+      setIsLoadingDetails(false);
+      setDetailsError(null);
       setActiveEmailData(null);
       setLiveIndicators([]);
       return;
@@ -284,7 +290,7 @@ export function IndicatorsPage() {
     return () => {
       cancelled = true;
     };
-  }, [indicatorsSelectedEmailId]);
+  }, [indicatorsSelectedEmailId, reloadKey]);
 
   const handleInvestigate = (emailId: string) => {
     setIndicatorsSelectedEmailId(emailId);
@@ -346,9 +352,11 @@ export function IndicatorsPage() {
           Extracting indicators...
         </div>
       ) : detailsError ? (
-        <div className="flex items-center justify-center h-[500px] w-full text-accent-500 font-mono text-sm">
-          Error: {detailsError}
-        </div>
+        <DetailLoadError
+          message={detailsError}
+          onRetry={() => setReloadKey((k) => k + 1)}
+          onBack={() => setIndicatorsSelectedEmailId(null)}
+        />
       ) : !activeEmailData ? (
         <InvestigationWorkspace onInvestigate={(e: any) => handleInvestigate(e.id)} renderPreview={renderIndicatorsPreview} />
       ) : (

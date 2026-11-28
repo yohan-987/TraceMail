@@ -23,6 +23,7 @@ import { getEmailReport, type ApiForensicReport } from '@/api/api';
 import { cn } from '@/lib/utils';
 import { AUTH_TONE_TEXT, authDisplayTone, authLabel, classificationBadge, scoreText, verdictView } from '@/lib/verdict';
 import { deriveEmailStatus } from '@/api/emailMapper';
+import { useRouteEmailId } from '@/lib/useRouteEmailId';
 
 /**
  * Six-value provenance taxonomy used sparingly — one badge per report
@@ -68,6 +69,7 @@ export function ReportsPage() {
   const [reportsSelectedEmailId, setReportsSelectedEmailId] = useState<string | null>(
     (location.state as { emailId?: string } | null)?.emailId ?? null
   );
+  useRouteEmailId(setReportsSelectedEmailId);
 
   const activeEmail = useMemo(() => getEmail(reportsSelectedEmailId), [getEmail, reportsSelectedEmailId]);
 
