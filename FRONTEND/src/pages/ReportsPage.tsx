@@ -11,6 +11,7 @@ import {
   XCircle,
   AlertTriangle,
   Loader2,
+  Info,
 } from 'lucide-react';
 import { Card, SectionLabel, Badge, Divider } from '@/components/ui/Primitives';
 import { useActiveCase } from '@/context/ActiveCaseContext';
@@ -20,6 +21,8 @@ import { ProvenanceTag, provenanceMeta, type Provenance } from '@/components/Pro
 import { type ScannedEmail } from '@/types/email';
 import { getEmailReport, type ApiForensicReport } from '@/api/api';
 import { cn } from '@/lib/utils';
+import { AUTH_TONE_TEXT, authDisplayTone, authLabel, classificationBadge, scoreText, verdictView } from '@/lib/verdict';
+import { deriveEmailStatus } from '@/api/emailMapper';
 
 /**
  * Six-value provenance taxonomy used sparingly — one badge per report
@@ -157,7 +160,7 @@ export function ReportsPage() {
 
 function FullReport({ report }: { report: ApiForensicReport }) {
   const risk = report.threatAssessment;
-  const isThreat = (risk.score ?? 0) >= 60;
+  const status = deriveEmailStatus(risk.score ?? null, risk.classification ?? 'Unknown', risk.level ?? 'UNKNOWN');
   const ml = report.mlAiAssessment.ml;
   const ai = report.mlAiAssessment.ai;
   const campaign = report.relatedCampaign;
@@ -177,8 +180,8 @@ function FullReport({ report }: { report: ApiForensicReport }) {
             </div>
           </div>
           <div className="flex gap-2">
-            <Badge variant={isThreat ? 'critical' : 'neutral'}>{risk.level ?? 'UNKNOWN'}</Badge>
-            <Badge variant="danger">{risk.classification ?? 'unclassified'}</Badge>
+            <Badge variant={verdictView(status).badge}>{risk.level ?? 'UNKNOWN'}</Badge>
+            <Badge variant={classificationBadge(status)}>{risk.classification ?? 'unclassified'}</Badge>
           </div>
         </div>
         <div className="grid grid-cols-3 md:grid-cols-6 gap-3">
@@ -466,13 +469,19 @@ function FullReport({ report }: { report: ApiForensicReport }) {
 }
 
 function AuthMini({ label, status }: { label: string; status: string }) {
-  const isFail = status === 'fail' || status === 'none';
+  const tone = authDisplayTone(status);
   return (
     <div className="panel-2 p-3 flex items-center justify-between">
       <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-500">{label}</span>
       <div className="flex items-center gap-1.5">
-        {isFail ? <XCircle className="w-3.5 h-3.5 text-accent-500" /> : <CheckCircle className="w-3.5 h-3.5 text-emerald-500" />}
-        <span className={cn('mono text-[11px] font-bold uppercase', isFail ? 'text-accent-400' : 'text-emerald-400')}>{status}</span>
+        {tone === 'bad' ? (
+          <XCircle className="w-3.5 h-3.5 text-accent-500" />
+        ) : tone === 'good' ? (
+          <CheckCircle className="w-3.5 h-3.5 text-emerald-500" />
+        ) : (
+          <Info className="w-3.5 h-3.5 text-ink-500" />
+        )}
+        <span className={cn('mono text-[11px] font-bold uppercase', AUTH_TONE_TEXT[tone])}>{authLabel(status)}</span>
       </div>
     </div>
   );
@@ -484,12 +493,12 @@ function AuthMini({ label, status }: { label: string; status: string }) {
  * concept), so it's shown as UNAVAILABLE rather than invented.
  */
 function renderReportsPreview(email: ScannedEmail, onInvestigate: () => void) {
-  const isThreat = email.threatScore >= 60;
+  const verdict = verdictView(email.status);
   return (
     <div className="flex flex-col h-full">
       <div className="flex items-center justify-between mb-4">
         <SectionLabel>Report Preview</SectionLabel>
-        <Badge variant={isThreat ? 'danger' : 'neutral'}>{email.classification}</Badge>
+        <Badge variant={classificationBadge(email.status)}>{email.classification}</Badge>
       </div>
 
       <div className="flex items-center gap-2.5 mb-4">
@@ -506,9 +515,9 @@ function renderReportsPreview(email: ScannedEmail, onInvestigate: () => void) {
         <PreviewField label="Email ID" value={email.id} mono />
         <PreviewField label="Case ID" value={email.caseId || 'No Case'} mono />
         <PreviewField label="Evidence ID" value="UNAVAILABLE" />
-        <PreviewField label="Threat Score" value={String(email.threatScore)} valueClassName={isThreat ? 'text-accent-400' : 'text-emerald-400'} />
-        <PreviewField label="Evidence Count" value={String(email.indicators.length)} />
-        <PreviewField label="Report Status" value="Generated" />
+        <PreviewField label="Threat Score" value={scoreText(email.status, email.threatScore)} valueClassName={verdict.textClass} />
+        <PreviewField label="Evidence Count" value={email.indicators.length > 0 ? String(email.indicators.length) : '—'} />
+        <PreviewField label="Report Status" value="Open to generate" />
       </div>
 
       {email.whyFlagged.length > 0 && (

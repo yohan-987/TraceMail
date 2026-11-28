@@ -14,6 +14,7 @@ import { SectionLabel, Badge } from '@/components/ui/Primitives';
 import { type ScannedEmail, type EmailStatus } from '@/types/email';
 import { useActiveCase } from '@/context/ActiveCaseContext';
 import { cn } from '@/lib/utils';
+import { scoreText, verdictView } from '@/lib/verdict';
 
 type SortKey = 'score-desc' | 'score-asc' | 'date-desc' | 'date-asc';
 type StatusFilter = 'all' | 'clean' | 'suspicious' | 'threats';
@@ -256,11 +257,7 @@ export function EmailTable({ selectedId, onSelect, onInvestigate, enableCaseFilt
 
 function EmailTableRow({ email, isSelected, onClick }: { email: ScannedEmail; isSelected: boolean; onClick: () => void }) {
   const config = statusConfig[email.status];
-  const scoreColor =
-    email.threatScore >= 80 ? 'text-accent-500' :
-    email.threatScore >= 60 ? 'text-amber-400' :
-    email.threatScore >= 35 ? 'text-ink-400' :
-    'text-emerald-400';
+  const scoreColor = verdictView(email.status).textClass;
 
   return (
     <div
@@ -281,7 +278,7 @@ function EmailTableRow({ email, isSelected, onClick }: { email: ScannedEmail; is
           <span className={cn('w-1.5 h-1.5 rounded-full shrink-0', config.dot)} />
           <span className="text-[11px] font-medium text-ink-200 truncate">{email.senderName}</span>
         </div>
-        <span className={cn('text-sm font-bold tabular-nums shrink-0', scoreColor)}>{email.threatScore}</span>
+        <span className={cn('text-sm font-bold tabular-nums shrink-0', scoreColor)}>{scoreText(email.status, email.threatScore)}</span>
       </div>
       <div className="text-[11px] text-ink-400 truncate mb-0.5">{email.subject}</div>
       <div className="flex items-center gap-2 text-[9px] text-ink-600">

@@ -28,14 +28,20 @@ import {
 import { ProvenanceTag } from '@/components/ProvenanceTag';
 import { cn } from '@/lib/utils';
 import { getEmail as fetchEmailDetails } from '@/api/api';
+import { mapApiEmailToUiEmail } from '@/api/emailMapper';
+import { classificationBadge, normalizeAuthResult, scoreText, verdictView } from '@/lib/verdict';
 
 // --- TYPES ---
 interface BackendEmailDetail {
   emailId: string;
   caseId: string | null;
-  score: number;
-  level: string;
-  classification: string;
+  // The backend nests the verdict under `risk` (there is no top-level
+  // score/level/classification). Null score = no reliable score.
+  risk?: {
+    score?: number | null;
+    level?: string | null;
+    classification?: string | null;
+  } | null;
   evidence?: {
     sha256?: string;
     createdAt?: string;
@@ -142,14 +148,6 @@ const tabs = [
   { key: 'flagged', label: 'Why Flagged', icon: Flag },
 ];
 
-function normalizeEmailStatus(value: unknown): 'safe' | 'suspicious' | 'malicious' | 'inconclusive' {
-  const status = String(value ?? '').toLowerCase();
-  if (status === 'malicious' || status === 'critical' || status === 'high') return 'malicious';
-  if (status === 'suspicious' || status === 'moderate') return 'suspicious';
-  if (status === 'inconclusive') return 'inconclusive';
-  return 'safe';
-}
-
 function getHeaderValue(headers: any, key: string): string {
   if (Array.isArray(headers)) {
     const found = headers.find((h: { name: string; value: string }) => h.name.toLowerCase() === key.toLowerCase());
@@ -192,6 +190,10 @@ function mapDetailedApiToScannedEmail(apiData: BackendEmailDetail): MappedForens
     rawHeader: hop.rawHeader
   }));
 
+  // Score, level, classification and the 4-state status come from the
+  // shared mapper so every page derives the verdict the same way.
+  const verdictBase = mapApiEmailToUiEmail(apiData as unknown as Parameters<typeof mapApiEmailToUiEmail>[0]);
+
   return {
     id: apiData.emailId || '',
     caseId: apiData.caseId ?? '',
@@ -204,15 +206,15 @@ function mapDetailedApiToScannedEmail(apiData: BackendEmailDetail): MappedForens
     date: apiData.parsedEmail?.date || apiData.evidence?.createdAt || '',
     size: apiData.evidence?.fileSizeBytes ? `${apiData.evidence.fileSizeBytes} B` : 'Unknown',
     
-    threatScore: apiData.score ?? 0,
-    status: normalizeEmailStatus(apiData.level),
-    classification: apiData.classification || 'Unknown',
-    riskLevel: (apiData.level || 'UNKNOWN').toUpperCase(),
+    threatScore: verdictBase.threatScore,
+    status: verdictBase.status,
+    classification: verdictBase.classification,
+    riskLevel: String(verdictBase.riskLevel).toUpperCase(),
     threatSummary: '',
     
-    spf: (apiData.authentication?.spf?.result || 'none').toLowerCase(),
-    dkim: (apiData.authentication?.dkim?.result || 'none').toLowerCase(),
-    dmarc: (apiData.authentication?.dmarc?.result || 'none').toLowerCase(),
+    spf: normalizeAuthResult(apiData.authentication?.spf?.result),
+    dkim: normalizeAuthResult(apiData.authentication?.dkim?.result),
+    dmarc: normalizeAuthResult(apiData.authentication?.dmarc?.result),
     authenticationSummary: `SPF: ${apiData.authentication?.spf?.result || 'none'}, DKIM: ${apiData.authentication?.dkim?.result || 'none'}, DMARC: ${apiData.authentication?.dmarc?.result || 'none'}`,
     
     whyFlagged: apiData.explanations?.map((e) => e.message) || [],
@@ -297,7 +299,7 @@ export function ForensicsPage() {
       breadcrumb="Email Forensics"
       title="Email Forensics"
       subtitle={activeEmail ? `${activeEmail.id} · ${activeEmail.sender}` : undefined}
-      actions={activeEmail ? <Badge variant={activeEmail.threatScore >= 60 ? 'danger' : 'neutral'}>{activeEmail.classification}</Badge> : undefined}
+      actions={activeEmail ? <Badge variant={classificationBadge(activeEmail.status)}>{activeEmail.classification}</Badge> : undefined}
       hideCaseSelector={!activeEmail}
       selectedEmail={activeEmail as any}
       availableEmails={availableEmails}
@@ -475,7 +477,7 @@ function SenderView({ email }: { email: MappedForensicEmail }) {
           <Field label="Size" value={email.size} mono />
           <Field label="Content-Type" value={contentType} mono />
           <Field label="Subject" value={email.subject} />
-          <Field label="Threat Score" value={String(email.threatScore)} valueClassName={email.threatScore >= 60 ? 'text-accent-400' : 'text-emerald-400'} />
+          <Field label="Threat Score" value={scoreText(email.status, email.threatScore)} valueClassName={verdictView(email.status).textClass} />
           <Field label="Case ID" value={email.caseId || 'No Case Assigned'} mono />
         </div>
       </Card>
@@ -747,13 +749,12 @@ function renderForensicsPreview(email: MappedForensicEmail, onInvestigate: () =>
   const messageId = getHeaderValue(email.headers, 'Message-ID');
   const replyToMismatch = !!replyTo && replyTo !== 'N/A' && replyTo !== email.sender;
   const attachmentCount = (email.attachments || []).length;
-  const isThreat = email.threatScore >= 60;
 
   return (
     <div className="flex flex-col h-full">
       <div className="flex items-center justify-between mb-4">
         <SectionLabel>Forensics Preview</SectionLabel>
-        <Badge variant={isThreat ? 'danger' : 'neutral'}>Score {email.threatScore}</Badge>
+        <Badge variant={verdictView(email.status).badge}>Score {scoreText(email.status, email.threatScore)}</Badge>
       </div>
 
       <div className="flex items-start gap-3 mb-4">

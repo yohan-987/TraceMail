@@ -14,6 +14,13 @@ import {
 } from 'lucide-react';
 import { ThreatRing } from '@/components/ThreatRing';
 import { Card, SectionLabel, Badge } from '@/components/ui/Primitives';
+import {
+  AUTH_TONE_TEXT,
+  authDisplayTone,
+  authLabel,
+  classificationBadge,
+  verdictView,
+} from '@/lib/verdict';
 import { useNavigate } from 'react-router-dom';
 import { useActiveCase } from '@/context/ActiveCaseContext';
 import { cn } from '@/lib/utils';
@@ -64,7 +71,17 @@ export function ScannerPage() {
   const [isApiDone, setIsApiDone] = useState(false);
   const [apiError, setApiError] = useState<string | null>(null);
 
-  const confidence = analyzedEmail ? Math.min(99, Math.round(analyzedEmail.threatScore * 0.9 + 8)) : 0;
+  // Real risk-engine confidence (0-1), straight from the backend. When the
+  // backend did not report one, no percentage is shown at all.
+  const confidencePct =
+    analyzedEmail && typeof analyzedEmail.confidence === 'number'
+      ? Math.round(analyzedEmail.confidence * 100)
+      : null;
+  const coveragePct =
+    analyzedEmail && typeof analyzedEmail.evidenceCoverage === 'number'
+      ? Math.round(analyzedEmail.evidenceCoverage * 100)
+      : null;
+  const verdict = analyzedEmail ? verdictView(analyzedEmail.status) : null;
 
   const handleFileSelected = useCallback((file: File) => {
     setPendingFile(file);
@@ -206,16 +223,17 @@ export function ScannerPage() {
             <>
               <div className="grid grid-cols-12 gap-5">
                 <Card className="col-span-5 flex flex-col items-center justify-center py-10 min-h-[420px]">
-                  <ThreatRing mode="result" score={analyzedEmail.threatScore} riskLevel={analyzedEmail.riskLevel} threatType={analyzedEmail.classification} size={320} />
+                  <ThreatRing mode="result" score={analyzedEmail.threatScore} riskLevel={analyzedEmail.riskLevel} threatType={analyzedEmail.classification} inconclusive={analyzedEmail.status === 'inconclusive'} size={320} />
                 </Card>
                 <div className="col-span-7 space-y-4">
                   <Card className="p-5">
                     <div className="flex items-center justify-between mb-3">
                       <SectionLabel>Scan Result</SectionLabel>
                       <div className="flex gap-2">
-                        <Badge variant={analyzedEmail.threatScore >= 80 ? 'critical' : 'danger'}>{analyzedEmail.riskLevel}</Badge>
-                        <Badge variant="danger">{analyzedEmail.classification}</Badge>
-                        <Badge variant="neutral">Confidence {confidence}%</Badge>
+                        <Badge variant={verdict?.badge ?? 'neutral'}>{analyzedEmail.riskLevel}</Badge>
+                        <Badge variant={classificationBadge(analyzedEmail.status)}>{analyzedEmail.classification}</Badge>
+                        {confidencePct !== null && <Badge variant="neutral">Confidence {confidencePct}%</Badge>}
+                        {coveragePct !== null && <Badge variant="neutral">Evidence {coveragePct}%</Badge>}
                       </div>
                     </div>
                     <div className="space-y-3 text-sm">
@@ -223,9 +241,9 @@ export function ScannerPage() {
                       <DataRow label="Sender" value={analyzedEmail.sender} mono />
                       <DataRow label="Date" value={analyzedEmail.date} mono />
                       <DataRow label="Size" value={pendingFile ? formatBytes(pendingFile.size) : 'Unknown'} mono />
-                      <DataRow label="SPF" value={analyzedEmail.spf.toUpperCase()} danger={analyzedEmail.spf === 'fail'} />
-                      <DataRow label="DKIM" value={analyzedEmail.dkim.toUpperCase()} danger={analyzedEmail.dkim === 'none'} />
-                      <DataRow label="DMARC" value={analyzedEmail.dmarc.toUpperCase()} danger={analyzedEmail.dmarc === 'fail'} />
+                      <DataRow label="SPF" value={authLabel(analyzedEmail.spf)} valueClass={AUTH_TONE_TEXT[authDisplayTone(analyzedEmail.spf)]} />
+                      <DataRow label="DKIM" value={authLabel(analyzedEmail.dkim)} valueClass={AUTH_TONE_TEXT[authDisplayTone(analyzedEmail.dkim)]} />
+                      <DataRow label="DMARC" value={authLabel(analyzedEmail.dmarc)} valueClass={AUTH_TONE_TEXT[authDisplayTone(analyzedEmail.dmarc)]} />
                     </div>
                   </Card>
                   
@@ -535,11 +553,11 @@ function PhaseConnector({ done }: { done: boolean }) {
   );
 }
 
-function DataRow({ label, value, mono, danger }: { label: string; value: string; mono?: boolean; danger?: boolean }) {
+function DataRow({ label, value, mono, danger, valueClass }: { label: string; value: string; mono?: boolean; danger?: boolean; valueClass?: string }) {
   return (
     <div className="flex items-center justify-between py-1.5 border-b border-base-500/15 last:border-0">
       <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-500">{label}</span>
-      <span className={cn('text-[13px]', mono && 'mono', danger ? 'text-accent-400 font-medium' : 'text-ink-200')}>
+      <span className={cn('text-[13px]', mono && 'mono', valueClass ?? (danger ? 'text-accent-400 font-medium' : 'text-ink-200'))}>
         {value}
       </span>
     </div>

@@ -16,6 +16,15 @@ import { Card, SectionLabel, Badge, Divider } from '@/components/ui/Primitives';
 import { EmailTable } from '@/components/EmailTable';
 import { useActiveCase } from '@/context/ActiveCaseContext';
 import type { EmailStatus, ScannedEmail } from '@/types/email';
+import {
+  AUTH_TONE_BOX,
+  AUTH_TONE_TEXT,
+  authDisplayTone,
+  authLabel,
+  classificationBadge,
+  scoreText,
+  verdictView,
+} from '@/lib/verdict';
 import { cn } from '@/lib/utils';
 
 export const statusIcon: Record<EmailStatus, typeof ShieldCheck> = {
@@ -126,13 +135,13 @@ export function EmailPreview({
   const ips = indicators.filter((i) => i.type === 'IP').length;
   const domains = indicators.filter((i) => i.type === 'Domain').length;
   const urls = indicators.filter((i) => i.type === 'URL').length;
-  const isThreat = email.threatScore >= 60;
+  const verdict = verdictView(email.status);
 
   return (
     <div className="flex flex-col h-full">
       <div className="flex items-center justify-between mb-4">
         <SectionLabel>Selected Email</SectionLabel>
-        <Badge variant={isThreat ? 'danger' : 'neutral'}>{email.classification}</Badge>
+        <Badge variant={classificationBadge(email.status)}>{email.classification}</Badge>
       </div>
 
       <div className="flex items-start gap-3 mb-4">
@@ -149,8 +158,8 @@ export function EmailPreview({
         <PreviewField label="Date" value={email.date} mono />
         <PreviewField
           label="Threat Score"
-          value={String(email.threatScore)}
-          valueClassName={isThreat ? 'text-accent-400' : 'text-emerald-400'}
+          value={scoreText(email.status, email.threatScore)}
+          valueClassName={verdict.textClass}
         />
       </div>
 
@@ -230,17 +239,12 @@ function PreviewField({
 }
 
 export function AuthChip({ label, status }: { label: string; status: string }) {
-  const isFail = status !== 'pass';
+  const tone = authDisplayTone(status);
   return (
-    <div
-      className={cn(
-        'flex-1 flex flex-col items-center gap-0.5 py-2 rounded-lg border',
-        isFail ? 'border-accent-700/25 bg-accent-700/5' : 'border-emerald-700/20 bg-emerald-700/5'
-      )}
-    >
+    <div className={cn('flex-1 flex flex-col items-center gap-0.5 py-2 rounded-lg border', AUTH_TONE_BOX[tone])}>
       <span className="text-[9px] font-semibold uppercase tracking-wider text-ink-500">{label}</span>
-      <span className={cn('mono text-[10px] font-bold uppercase', isFail ? 'text-accent-400' : 'text-emerald-400')}>
-        {status}
+      <span className={cn('mono text-[10px] font-bold uppercase', AUTH_TONE_TEXT[tone])}>
+        {authLabel(status)}
       </span>
     </div>
   );

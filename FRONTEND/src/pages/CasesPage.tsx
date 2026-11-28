@@ -21,6 +21,7 @@ import { type EmailStatus, type ScannedEmail } from '@/types/email';
 import { useActiveCase } from '@/context/ActiveCaseContext';
 import { getRelatedEmails, type ApiRelatedEmails, type ApiRecommendation } from '@/api/api';
 import { cn } from '@/lib/utils';
+import { classificationBadge, scoreText, verdictView } from '@/lib/verdict';
 
 type FilterKey = 'all' | 'safe' | 'suspicious' | 'malicious' | 'inconclusive';
 type SortKey = 'score-desc' | 'score-asc' | 'date-desc' | 'date-asc';
@@ -352,7 +353,7 @@ function CaseRow({
         <span className="text-[12px] text-ink-300 truncate max-w-[220px] block">{email.subject}</span>
       </td>
       <td>
-        <span className={cn('text-[13px] font-bold tabular-nums', statusColor[email.status])}>{email.threatScore}</span>
+        <span className={cn('text-[13px] font-bold tabular-nums', statusColor[email.status])}>{scoreText(email.status, email.threatScore)}</span>
       </td>
       <td>
         <span className="text-[11px] text-ink-400">{email.classification}</span>
@@ -386,7 +387,7 @@ function CasePreview({
     <div className="flex flex-col h-full">
       <div className="flex items-center justify-between mb-4">
         <SectionLabel>Case Summary</SectionLabel>
-        <Badge variant={email.threatScore >= 60 ? 'danger' : 'neutral'}>{email.classification}</Badge>
+        <Badge variant={classificationBadge(email.status)}>{email.classification}</Badge>
       </div>
 
       <div className="flex items-start gap-3 mb-4">
@@ -403,8 +404,8 @@ function CasePreview({
         <PreviewField label="Status" value={email.status} valueClassName={statusColor[email.status]} />
         <PreviewField
           label="Threat Score"
-          value={String(email.threatScore)}
-          valueClassName={email.threatScore >= 60 ? 'text-accent-400' : 'text-emerald-400'}
+          value={scoreText(email.status, email.threatScore)}
+          valueClassName={verdictView(email.status).textClass}
         />
       </div>
 

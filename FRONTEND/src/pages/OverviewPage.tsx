@@ -19,6 +19,7 @@ import { useActiveCase } from '@/context/ActiveCaseContext';
 import { cn } from '@/lib/utils';
 import { getEmails } from '@/api/api';
 import { mapApiEmailToUiEmail } from '@/api/emailMapper';
+import { scoreText, verdictView } from '@/lib/verdict';
 
 type FilterKey = 'all' | 'safe' | 'suspicious' | 'malicious' | 'inconclusive';
 type SortKey = 'score-desc' | 'score-asc' | 'date-desc' | 'date-asc';
@@ -320,11 +321,7 @@ function EmailRow({
   onDoubleClick?: () => void;
 }) {
   const config = statusConfig[email.status];
-  const scoreColor =
-    email.threatScore >= 80 ? 'text-accent-500' :
-    email.threatScore >= 60 ? 'text-amber-400' :
-    email.threatScore >= 35 ? 'text-ink-400' :
-    'text-emerald-400';
+  const scoreColor = verdictView(email.status).textClass;
 
   const rowAccent = isSelected
     ? 'border-l-2 border-l-accent-500'
@@ -365,7 +362,7 @@ function EmailRow({
         <span className="mono text-[11px] text-ink-500">{email.recipient}</span>
       </td>
       <td>
-        <span className={cn('text-lg font-bold tabular-nums', scoreColor)}>{email.threatScore}</span>
+        <span className={cn('text-lg font-bold tabular-nums', scoreColor)}>{scoreText(email.status, email.threatScore)}</span>
       </td>
       <td>
         <Badge variant={config.badgeVariant}>{email.classification}</Badge>

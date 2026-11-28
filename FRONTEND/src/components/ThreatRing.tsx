@@ -27,6 +27,9 @@ interface ThreatRingProps {
   riskLevel?: string;
   /** Result mode: threat type */
   threatType?: string;
+  /** Result mode: no reliable score exists. Drawn neutral grey with "—",
+   *  never green — missing evidence is not safe evidence. */
+  inconclusive?: boolean;
   /** Diameter in pixels */
   size?: number;
   className?: string;
@@ -38,6 +41,7 @@ export function ThreatRing({
   score = 0,
   riskLevel = 'HIGH RISK',
   threatType = 'PHISHING',
+  inconclusive = false,
   size = 340,
   className,
 }: ThreatRingProps) {
@@ -104,6 +108,7 @@ export function ThreatRing({
   // an exact match would silently treat that default as non-threat.
   const isThreat =
     mode === 'result' &&
+    !inconclusive &&
     (normalizedLevel.includes('moderate') || normalizedLevel.includes('high') || normalizedLevel.includes('critical'));
 
   return (
@@ -119,6 +124,8 @@ export function ThreatRing({
             ? 'bg-accent-700/8'
             : isThreat
             ? 'bg-accent-700/12'
+            : inconclusive
+            ? 'bg-base-500/10'
             : 'bg-emerald-700/8'
         )}
       />
@@ -144,7 +151,7 @@ export function ThreatRing({
           cy={size / 2}
           r={radius}
           fill="none"
-          stroke={mode === 'scanning' || isThreat ? '#D00000' : '#10b981'}
+          stroke={mode === 'scanning' || isThreat ? '#D00000' : inconclusive ? '#6b7280' : '#10b981'}
           strokeWidth={strokeWidth}
           strokeLinecap="round"
           strokeDasharray={`${dashValue} ${circumference}`}
@@ -152,6 +159,8 @@ export function ThreatRing({
             filter:
               mode === 'scanning' || isThreat
                 ? 'drop-shadow(0 0 6px rgba(208,0,0,0.6))'
+                : inconclusive
+                ? 'none'
                 : 'drop-shadow(0 0 6px rgba(16,185,129,0.4))',
             transition: 'stroke-dasharray 0.1s linear',
           }}
@@ -205,7 +214,7 @@ export function ThreatRing({
             <span
               className={cn(
                 'text-[10px] font-bold uppercase tracking-[0.25em]',
-                isThreat ? 'text-accent-500' : 'text-emerald-500'
+                isThreat ? 'text-accent-500' : inconclusive ? 'text-ink-400' : 'text-emerald-500'
               )}
             >
               {riskLevel}
@@ -213,15 +222,15 @@ export function ThreatRing({
             <span
               className={cn(
                 'text-7xl font-extrabold tabular-nums',
-                isThreat ? 'text-ink-50' : 'text-emerald-100'
+                isThreat ? 'text-ink-50' : inconclusive ? 'text-ink-300' : 'text-emerald-100'
               )}
             >
-              {Math.round(displayScore)}
+              {inconclusive ? '—' : Math.round(displayScore)}
             </span>
             <span
               className={cn(
                 'text-sm font-bold uppercase tracking-[0.15em] mt-1',
-                isThreat ? 'text-accent-400' : 'text-emerald-400'
+                isThreat ? 'text-accent-400' : inconclusive ? 'text-ink-400' : 'text-emerald-400'
               )}
             >
               {threatType}

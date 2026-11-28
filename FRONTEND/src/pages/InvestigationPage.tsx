@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import {
   AlertTriangle,
   Flag,
@@ -15,6 +15,16 @@ import { CaseSelector } from '@/components/CaseSelector';
 import { InvestigationWorkspace } from '@/components/InvestigationWorkspace';
 import { InvestigationNavigation } from '@/components/InvestigationNavigation';
 import type { ScannedEmail } from '@/types/email';
+import { getEmail as fetchEmailDetail } from '@/api/api';
+import { mapApiEmailToUiEmail } from '@/api/emailMapper';
+import {
+  AUTH_TONE_DOT,
+  AUTH_TONE_TEXT,
+  authDisplayTone,
+  authLabel,
+  classificationBadge,
+  verdictView,
+} from '@/lib/verdict';
 import { cn } from '@/lib/utils';
 
 export function InvestigationPage() {
@@ -25,7 +35,43 @@ export function InvestigationPage() {
     (location.state as { emailId?: string } | null)?.emailId ?? null
   );
 
-  const activeEmail = useMemo(() => getEmail(investigationSelectedEmailId), [getEmail, investigationSelectedEmailId]);
+  const summaryEmail = useMemo(() => getEmail(investigationSelectedEmailId), [getEmail, investigationSelectedEmailId]);
+
+  // The list row is a thin summary (no authentication, IOCs, explanations
+  // or AI text). Fetch the full per-email record for the selected email
+  // and use it once it arrives; the summary is only the first paint.
+  const [detail, setDetail] = useState<ScannedEmail | null>(null);
+  const [detailState, setDetailState] = useState<'idle' | 'loading' | 'error'>('idle');
+
+  useEffect(() => {
+    if (!investigationSelectedEmailId) {
+      setDetail(null);
+      setDetailState('idle');
+      return;
+    }
+    let cancelled = false;
+    setDetailState('loading');
+    fetchEmailDetail(investigationSelectedEmailId)
+      .then((raw) => {
+        if (cancelled) return;
+        setDetail(mapApiEmailToUiEmail(raw));
+        setDetailState('idle');
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        console.error(err);
+        setDetailState('error');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [investigationSelectedEmailId]);
+
+  const activeEmail: ScannedEmail | null =
+    detail && detail.id === investigationSelectedEmailId
+      ? { ...(summaryEmail ?? detail), ...detail, caseId: detail.caseId || summaryEmail?.caseId || '' }
+      : summaryEmail;
+  const hasDetail = !!detail && detail.id === investigationSelectedEmailId;
 
   const handleInvestigate = (email: ScannedEmail) => {
     setInvestigationSelectedEmailId(email.id);
@@ -47,7 +93,7 @@ export function InvestigationPage() {
     );
   }
 
-  const isThreat = activeEmail.threatScore >= 60;
+  const verdict = verdictView(activeEmail.status);
   const maliciousIocCount = activeEmail.indicators.filter((i) => i.reputation === 'malicious').length;
   const suspiciousIocCount = activeEmail.indicators.filter((i) => i.reputation === 'suspicious').length;
 
@@ -81,8 +127,8 @@ export function InvestigationPage() {
           <p className="text-xs text-ink-500 mt-1 mono">{activeEmail.id} · {activeEmail.sender} · {activeEmail.date}</p>
         </div>
         <div className="flex items-center gap-2">
-          <Badge variant={isThreat ? 'critical' : 'neutral'}>{activeEmail.riskLevel}</Badge>
-          <Badge variant={isThreat ? 'danger' : 'neutral'}>{activeEmail.classification}</Badge>
+          <Badge variant={verdict.badge}>{activeEmail.riskLevel}</Badge>
+          <Badge variant={classificationBadge(activeEmail.status)}>{activeEmail.classification}</Badge>
         </div>
       </div>
 
@@ -97,6 +143,7 @@ export function InvestigationPage() {
             score={activeEmail.threatScore}
             riskLevel={activeEmail.riskLevel}
             threatType={activeEmail.classification}
+            inconclusive={activeEmail.status === 'inconclusive'}
             size={300}
           />
         </Card>
@@ -108,11 +155,15 @@ export function InvestigationPage() {
                 <AlertTriangle className="w-3.5 h-3.5 text-accent-500" />
                 <SectionLabel>Threat Summary</SectionLabel>
               </div>
-              <Badge variant={isThreat ? 'critical' : 'neutral'}>
-                {isThreat ? 'VERDICT: MALICIOUS' : 'VERDICT: SAFE'}
-              </Badge>
+              <Badge variant={verdict.badge}>VERDICT: {verdict.label}</Badge>
             </div>
-            <p className="text-sm text-ink-300 leading-relaxed">{activeEmail.threatSummary}</p>
+            <p className="text-sm text-ink-300 leading-relaxed">
+              {hasDetail
+                ? activeEmail.aiSummary || activeEmail.threatSummary
+                : detailState === 'error'
+                ? 'Could not load the full analysis for this email. Showing list data only; reload to try again.'
+                : 'Loading full analysis…'}
+            </p>
           </Card>
 
           {activeEmail.whyFlagged.length > 0 && (
@@ -149,7 +200,9 @@ export function InvestigationPage() {
             <AuthRow label="DMARC" status={activeEmail.dmarc} />
           </div>
           <Divider className="my-4" />
-          <p className="text-[11px] text-ink-500 leading-relaxed">{activeEmail.authenticationSummary}</p>
+          {activeEmail.authenticationSummary && (
+            <p className="text-[11px] text-ink-500 leading-relaxed">{activeEmail.authenticationSummary}</p>
+          )}
         </Card>
 
         <Card className="col-span-4 p-5">
@@ -172,6 +225,11 @@ export function InvestigationPage() {
               <div className="section-label mt-1">Suspicious</div>
             </div>
           </div>
+          {hasDetail && (
+            <p className="text-[10px] text-ink-500 mb-2">
+              {activeEmail.indicators.length} extracted · reputation not yet scored
+            </p>
+          )}
           <div className="space-y-1.5">
             {activeEmail.indicators.slice(0, 4).map((ioc) => (
               <div key={ioc.id} className="flex items-center gap-2 text-[11px]">
@@ -231,7 +289,7 @@ export function InvestigationPage() {
 }
 
 function AuthRow({ label, status }: { label: string; status: string }) {
-  const isFail = status === 'fail' || status === 'none';
+  const tone = authDisplayTone(status);
   return (
     <div className="flex items-center justify-between py-1.5 px-3 rounded-lg bg-base-700/40 border border-base-500/20">
       <span className="text-[12px] font-semibold text-ink-300 uppercase tracking-wider">{label}</span>
@@ -239,17 +297,12 @@ function AuthRow({ label, status }: { label: string; status: string }) {
         <span
           className={cn(
             'mono text-[11px] font-medium uppercase',
-            isFail ? 'text-accent-400' : 'text-emerald-400'
+            AUTH_TONE_TEXT[tone]
           )}
         >
-          {status}
+          {authLabel(status)}
         </span>
-        <span
-          className={cn(
-            'w-1.5 h-1.5 rounded-full',
-            isFail ? 'bg-accent-600 accent-glow-sm' : 'bg-emerald-500'
-          )}
-        />
+        <span className={cn('w-1.5 h-1.5 rounded-full', AUTH_TONE_DOT[tone])} />
       </div>
     </div>
   );
