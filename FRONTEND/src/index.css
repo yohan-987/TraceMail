@@ -195,3 +195,20 @@
 .leaflet-control-attribution a {
   color: rgb(var(--ink-400)) !important;
 }
+
+/* Printing: keep the on-screen colours. The theme uses light text on dark
+   surfaces, and browsers drop backgrounds when printing by default, which
+   leaves white text on white paper. */
+@media print {
+  html,
+  body {
+    height: auto !important;
+    overflow: visible !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  * {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}

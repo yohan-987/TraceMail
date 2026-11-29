@@ -22,6 +22,16 @@ export function createApp() {
     next();
   });
 
+  // Behind a TLS-terminating proxy (Render, Railway, Nginx, ...) Express must
+  // trust X-Forwarded-Proto, otherwise it considers the connection insecure
+  // and never sets the `secure` session cookie, so login does not stick.
+  // Opt-in via TRUST_PROXY (e.g. "1" for one proxy hop); unset keeps the
+  // default, which is correct for local development.
+  const trustProxy = process.env.TRUST_PROXY;
+  if (trustProxy) {
+    app.set("trust proxy", /^\d+$/.test(trustProxy) ? Number(trustProxy) : trustProxy);
+  }
+
   // Default cors() reflects the requesting Origin — enough for local Vite
   // (typically :5173) talking to this API (typically :4000). Optional
   // CORS_ORIGINS is a comma-separated allow-list for tighter setups;
