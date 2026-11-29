@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import path from "path";
-import request from "supertest";
 import { createApp } from "../src/app";
+import { createAuthedAgent } from "./helpers/auth";
 import type { GeoIpProvider } from "../src/services/geoipClient";
 import type { DnsProvider } from "../src/services/dnsClient";
 import type { LlmProvider } from "../src/services/llmClient";
@@ -22,16 +22,17 @@ delete process.env.GEOIP_API_URL;
 resetMlModelCache();
 
 const app = createApp();
+const agent = createAuthedAgent(app);
 
 test("GET /emails/:emailId returns stored Batch 4 slots without requiring a second scan", async () => {
   const eml = Buffer.from(
     ["From: a@example.com", "To: b@example.com", "Subject: stored", "", "hello", ""].join("\r\n"),
     "utf-8"
   );
-  const scanRes = await request(app).post("/api/v1/emails/scan").attach("file", eml, "stored.eml");
+  const scanRes = await agent.post("/api/v1/emails/scan").attach("file", eml, "stored.eml");
   const emailId = scanRes.body.emailId;
-  const first = await request(app).get(`/api/v1/emails/${emailId}`);
-  const second = await request(app).get(`/api/v1/emails/${emailId}`);
+  const first = await agent.get(`/api/v1/emails/${emailId}`);
+  const second = await agent.get(`/api/v1/emails/${emailId}`);
   assert.equal(first.status, 200);
   assert.equal(second.body.mlAssessment.status, first.body.mlAssessment.status);
   assert.equal(second.body.aiAssessment.status, first.body.aiAssessment.status);

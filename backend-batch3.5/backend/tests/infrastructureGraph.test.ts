@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import fs from "fs";
 import os from "os";
 import path from "path";
-import request from "supertest";
 import { buildInfrastructureGraph } from "../src/analyzers/infrastructureGraph";
 import { createApp } from "../src/app";
+import { createAuthedAgent } from "./helpers/auth";
 import { resetMlModelCache } from "../src/analyzers/mlClassifier";
 import type {
   EmailRecord,
@@ -452,10 +452,11 @@ delete process.env.LLM_API_KEY;
 delete process.env.GEOIP_API_URL;
 resetMlModelCache();
 const app = createApp();
+const agent = createAuthedAgent(app);
 
 describe("GET /emails/:emailId/graph", { concurrency: false }, () => {
   it("returns 404 EMAIL_NOT_FOUND for a missing email", async () => {
-    const res = await request(app).get("/api/v1/emails/EMAIL-DOES-NOT-EXIST/graph");
+    const res = await agent.get("/api/v1/emails/EMAIL-DOES-NOT-EXIST/graph");
     assert.equal(res.status, 404);
     assert.equal(res.body.error.code, "EMAIL_NOT_FOUND");
   });
@@ -473,11 +474,11 @@ describe("GET /emails/:emailId/graph", { concurrency: false }, () => {
       ].join("\r\n"),
       "utf-8"
     );
-    const scan = await request(app).post("/api/v1/emails/scan").attach("file", eml, "graph.eml");
+    const scan = await agent.post("/api/v1/emails/scan").attach("file", eml, "graph.eml");
     assert.equal(scan.status, 201);
     const emailId = scan.body.emailId as string;
 
-    const graphRes = await request(app).get(`/api/v1/emails/${emailId}/graph`);
+    const graphRes = await agent.get(`/api/v1/emails/${emailId}/graph`);
     assert.equal(graphRes.status, 200);
     assert.equal(graphRes.body.emailId, emailId);
     assert.ok(Array.isArray(graphRes.body.graph.nodes));
@@ -491,7 +492,7 @@ describe("GET /emails/:emailId/graph", { concurrency: false }, () => {
     assert.ok(graphRes.body.graph.edges.some((e: { relationship: string }) => e.relationship === "uses_domain" || e.relationship === "uses_ip_host"));
     assert.ok(!graphRes.body.graph.edges.some((e: { relationship: string }) => e.relationship === "resolves_to"));
 
-    const detail = await request(app).get(`/api/v1/emails/${emailId}`);
+    const detail = await agent.get(`/api/v1/emails/${emailId}`);
     assert.equal(detail.status, 200);
     assert.equal(detail.body.emailId, emailId);
     assert.ok(detail.body.parsedEmail);
@@ -505,8 +506,8 @@ describe("GET /emails/:emailId/graph", { concurrency: false }, () => {
       ["From: newsletter@example.com", "To: subscriber@example.org", "Subject: Weekly digest", "", "Hello.", ""].join("\r\n"),
       "utf-8"
     );
-    const scan = await request(app).post("/api/v1/emails/scan").attach("file", eml, "sparse.eml");
-    const res = await request(app).get(`/api/v1/emails/${scan.body.emailId}/graph`);
+    const scan = await agent.post("/api/v1/emails/scan").attach("file", eml, "sparse.eml");
+    const res = await agent.get(`/api/v1/emails/${scan.body.emailId}/graph`);
     assert.equal(res.status, 200);
     assert.ok(res.body.graph.nodes.some((n: { type: string }) => n.type === "EMAIL"));
     assert.equal(res.body.graph.nodes.filter((n: { type: string }) => n.type === "IP").length, 0);

@@ -4,6 +4,7 @@ import path from "path";
 import { createHash } from "crypto";
 import request from "supertest";
 import { createApp } from "../src/app";
+import { createAuthedAgent } from "./helpers/auth";
 import { resetMlModelCache } from "../src/analyzers/mlClassifier";
 
 process.env.DNS_INTEL_ENABLED = "0";
@@ -13,6 +14,7 @@ delete process.env.GEOIP_API_URL;
 resetMlModelCache();
 
 const app = createApp();
+const agent = createAuthedAgent(app);
 
 function sampleEml(): Buffer {
   return Buffer.from(
@@ -29,7 +31,7 @@ function sampleEml(): Buffer {
 }
 
 test("POST /emails/scan accepts a valid .eml and returns the expected shape", async () => {
-  const res = await request(app)
+  const res = await agent
     .post("/api/v1/emails/scan")
     .attach("file", sampleEml(), "sample.eml");
 
@@ -47,13 +49,13 @@ test("sha256 in the response matches the exact uploaded bytes", async () => {
   const buf = sampleEml();
   const expected = createHash("sha256").update(buf).digest("hex");
 
-  const res = await request(app).post("/api/v1/emails/scan").attach("file", buf, "sample.eml");
+  const res = await agent.post("/api/v1/emails/scan").attach("file", buf, "sample.eml");
 
   assert.equal(res.body.sha256, expected);
 });
 
 test("POST /emails/scan rejects an empty file", async () => {
-  const res = await request(app)
+  const res = await agent
     .post("/api/v1/emails/scan")
     .attach("file", Buffer.alloc(0), "empty.eml");
 
@@ -62,13 +64,13 @@ test("POST /emails/scan rejects an empty file", async () => {
 });
 
 test("POST /emails/scan rejects a missing file field", async () => {
-  const res = await request(app).post("/api/v1/emails/scan");
+  const res = await agent.post("/api/v1/emails/scan");
   assert.equal(res.status, 400);
   assert.equal(res.body.error.code, "MISSING_FILE");
 });
 
 test("POST /emails/scan rejects a non-.eml extension", async () => {
-  const res = await request(app)
+  const res = await agent
     .post("/api/v1/emails/scan")
     .attach("file", Buffer.from("not an email"), "notes.txt");
 
@@ -83,7 +85,7 @@ test("POST /emails/scan rejects a non-.eml extension", async () => {
 // but it means the traversal vector has to be tested at the unit level
 // instead, against the validator directly. See tests/filename.test.ts.
 test("POST /emails/scan rejects a filename with control characters", async () => {
-  const res = await request(app)
+  const res = await agent
     .post("/api/v1/emails/scan")
     .attach("file", sampleEml(), "bad\x00name.eml");
 
@@ -92,19 +94,19 @@ test("POST /emails/scan rejects a filename with control characters", async () =>
 
 test("two scans of the same content produce different, unique emailIds", async () => {
   const buf = sampleEml();
-  const res1 = await request(app).post("/api/v1/emails/scan").attach("file", buf, "a.eml");
-  const res2 = await request(app).post("/api/v1/emails/scan").attach("file", buf, "a.eml");
+  const res1 = await agent.post("/api/v1/emails/scan").attach("file", buf, "a.eml");
+  const res2 = await agent.post("/api/v1/emails/scan").attach("file", buf, "a.eml");
 
   assert.notEqual(res1.body.emailId, res2.body.emailId);
 });
 
 test("caseId is optional: omitted -> null, provided -> preserved", async () => {
-  const withoutCase = await request(app)
+  const withoutCase = await agent
     .post("/api/v1/emails/scan")
     .attach("file", sampleEml(), "no-case.eml");
   assert.equal(withoutCase.body.caseId, null);
 
-  const withCase = await request(app)
+  const withCase = await agent
     .post("/api/v1/emails/scan")
     .field("caseId", "CASE-20260824-ABC123")
     .attach("file", sampleEml(), "with-case.eml");
@@ -112,12 +114,12 @@ test("caseId is optional: omitted -> null, provided -> preserved", async () => {
 });
 
 test("scanned email is independently retrievable by emailId via GET /emails/:emailId", async () => {
-  const scanRes = await request(app)
+  const scanRes = await agent
     .post("/api/v1/emails/scan")
     .attach("file", sampleEml(), "retrievable.eml");
   const emailId = scanRes.body.emailId;
 
-  const getRes = await request(app).get(`/api/v1/emails/${emailId}`);
+  const getRes = await agent.get(`/api/v1/emails/${emailId}`);
   assert.equal(getRes.status, 200);
   assert.equal(getRes.body.emailId, emailId);
   assert.equal(getRes.body.parsedEmail.subject, "Test scan");
@@ -135,15 +137,15 @@ test("scanned email is independently retrievable by emailId via GET /emails/:ema
 });
 
 test("GET /emails/:emailId returns 404 with structured error for unknown id", async () => {
-  const res = await request(app).get("/api/v1/emails/EMAIL-DOES-NOT-EXIST");
+  const res = await agent.get("/api/v1/emails/EMAIL-DOES-NOT-EXIST");
   assert.equal(res.status, 404);
   assert.equal(res.body.error.code, "EMAIL_NOT_FOUND");
 });
 
 test("GET /emails lists scanned emails as lightweight summaries", async () => {
-  await request(app).post("/api/v1/emails/scan").attach("file", sampleEml(), "for-list.eml");
+  await agent.post("/api/v1/emails/scan").attach("file", sampleEml(), "for-list.eml");
 
-  const res = await request(app).get("/api/v1/emails");
+  const res = await agent.get("/api/v1/emails");
   assert.equal(res.status, 200);
   assert.ok(Array.isArray(res.body.items));
   assert.ok(res.body.items.length > 0);
@@ -159,11 +161,11 @@ test("GET /emails lists scanned emails as lightweight summaries", async () => {
 });
 
 test("GET /emails/:emailId/report returns a structured report now that Batch 6 has run", async () => {
-  const scanRes = await request(app)
+  const scanRes = await agent
     .post("/api/v1/emails/scan")
     .attach("file", sampleEml(), "no-report-yet.eml");
 
-  const res = await request(app).get(`/api/v1/emails/${scanRes.body.emailId}/report`);
+  const res = await agent.get(`/api/v1/emails/${scanRes.body.emailId}/report`);
   assert.equal(res.status, 200);
   assert.equal(res.body.emailId, scanRes.body.emailId);
 });

@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import path from "path";
-import request from "supertest";
 import { createApp } from "../src/app";
+import { createAuthedAgent } from "./helpers/auth";
 import { resetMlModelCache } from "../src/analyzers/mlClassifier";
 
 process.env.DNS_INTEL_ENABLED = "0";
@@ -12,6 +12,7 @@ delete process.env.GEOIP_API_URL;
 resetMlModelCache();
 
 const app = createApp();
+const agent = createAuthedAgent(app);
 
 test("full pipeline: a realistic phishing email produces IOCs, URL/domain analysis, risk score, and explanations via the real API", async () => {
   const eml = Buffer.from(
@@ -31,11 +32,11 @@ test("full pipeline: a realistic phishing email produces IOCs, URL/domain analys
     "utf-8"
   );
 
-  const scanRes = await request(app).post("/api/v1/emails/scan").attach("file", eml, "phish.eml");
+  const scanRes = await agent.post("/api/v1/emails/scan").attach("file", eml, "phish.eml");
   assert.equal(scanRes.status, 201);
   const emailId = scanRes.body.emailId;
 
-  const getRes = await request(app).get(`/api/v1/emails/${emailId}`);
+  const getRes = await agent.get(`/api/v1/emails/${emailId}`);
   assert.equal(getRes.status, 200);
   const record = getRes.body;
 
@@ -114,9 +115,9 @@ test("full pipeline: a clean legitimate email produces a low risk score with no 
     "utf-8"
   );
 
-  const scanRes = await request(app).post("/api/v1/emails/scan").attach("file", eml, "clean.eml");
+  const scanRes = await agent.post("/api/v1/emails/scan").attach("file", eml, "clean.eml");
   const emailId = scanRes.body.emailId;
-  const getRes = await request(app).get(`/api/v1/emails/${emailId}`);
+  const getRes = await agent.get(`/api/v1/emails/${emailId}`);
 
   assert.equal(getRes.body.risk.level, "low");
   assert.equal(getRes.body.risk.classification, "legitimate");
@@ -129,10 +130,10 @@ test("emailId is sufficient to retrieve the complete analysis — no caseId requ
     "utf-8"
   );
   // Explicitly no caseId field sent.
-  const scanRes = await request(app).post("/api/v1/emails/scan").attach("file", eml, "no-case.eml");
+  const scanRes = await agent.post("/api/v1/emails/scan").attach("file", eml, "no-case.eml");
   assert.equal(scanRes.body.caseId, null);
 
-  const getRes = await request(app).get(`/api/v1/emails/${scanRes.body.emailId}`);
+  const getRes = await agent.get(`/api/v1/emails/${scanRes.body.emailId}`);
   assert.equal(getRes.status, 200);
   assert.notEqual(getRes.body.risk, null);
 });
