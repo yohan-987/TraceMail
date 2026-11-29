@@ -1,8 +1,8 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { useLocation } from 'react-router-dom';
 import cytoscape from 'cytoscape';
-import { Network, MapPin, Server, Globe, Link2, Zap, Eye, Sparkles, Radar, AlertTriangle, ShieldQuestion } from 'lucide-react';
-import { Card, SectionLabel, Badge, Divider } from '@/components/ui/Primitives';
+import { Network, MapPin, Zap, Eye, Sparkles, Radar, AlertTriangle, ShieldQuestion } from 'lucide-react';
+import { Card, SectionLabel, Badge } from '@/components/ui/Primitives';
 import { useActiveCase } from '@/context/ActiveCaseContext';
 import { InvestigationShell } from '@/components/InvestigationShell';
 import { InvestigationWorkspace, PreviewField, PreviewInvestigateButton } from '@/components/InvestigationWorkspace';
@@ -21,23 +21,9 @@ import { type InfraNode, type InfraEdge, type MappedGeoEntry, geoValue } from '@
 import { DetailLoadError } from '@/components/DetailLoadError';
 import { useRouteEmailId } from '@/lib/useRouteEmailId';
 
-const nodeIcons: Record<string, typeof Server> = {
-  ip: Server,
-  domain: Globe,
-  server: Network,
-  sender: Link2,
-};
-
-const statusColors: Record<string, string> = {
-  malicious: 'text-accent-500 border-accent-700/30 bg-accent-700/10',
-  suspicious: 'text-amber-500 border-amber-700/20 bg-amber-700/10',
-  clean: 'text-emerald-500 border-emerald-700/20 bg-emerald-700/10',
-  unknown: 'text-ink-400 border-base-500/30 bg-base-800/50',
-};
-
 // Relationship-graph node styling by type. Reuses this codebase's existing
 // palette (the ink/sky/amber/violet/cyan/emerald tones already used in
-// ProvenanceTag.tsx and this file's own statusColors/LegendItem) — no new
+// ProvenanceTag.tsx) — no new
 // arbitrary colors. `status` on every InfrastructureGraphNode is always
 // "AVAILABLE" (see backend analyzers/infrastructureGraph.ts), so it carries
 // no risk signal to color by; coloring by node TYPE is the only meaningful
@@ -240,7 +226,7 @@ export function InfrastructurePage() {
     setLastViewed(emailId);
   };
 
-  const { geoData, infraNodes, infraEdges } = mappedInfra;
+  const { geoData, infraNodes } = mappedInfra;
   
   // Memoised so the map receives the same array until the data changes;
   // a new array on every render makes the map re-fit its bounds and undo
@@ -297,23 +283,32 @@ export function InfrastructurePage() {
               <div className="flex items-center justify-between mb-4">
                 <div className="flex items-center gap-2">
                   <Network className="w-3.5 h-3.5 text-accent-500" />
-                  <SectionLabel>Infrastructure Relationships</SectionLabel>
+                  <SectionLabel>Observed Infrastructure</SectionLabel>
                 </div>
-                <Badge variant="neutral">{infraNodes.length} nodes · {infraEdges.length} edges</Badge>
+                <Badge variant="neutral">{infraNodes.length} {infraNodes.length === 1 ? 'entity' : 'entities'}</Badge>
               </div>
               {infraNodes.length > 0 ? (
-                <RelationshipGraph nodes={infraNodes} edges={infraEdges} />
+                <ul className="space-y-1.5">
+                  {infraNodes.map((node) => (
+                    <li
+                      key={node.id}
+                      className="flex items-center justify-between gap-3 rounded-lg border border-base-500/20 bg-base-700/30 px-3 py-2"
+                    >
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-500">
+                        {node.type === 'ip' ? 'IP' : 'Domain'}
+                      </span>
+                      <span className="mono text-[12px] text-ink-200 truncate">{node.label}</span>
+                    </li>
+                  ))}
+                </ul>
               ) : (
-                <div className="h-80 flex items-center justify-center text-[12px] text-ink-600">
-                  No infrastructure relationship data available
+                <div className="h-40 flex items-center justify-center text-[12px] text-ink-600">
+                  No infrastructure data available
                 </div>
               )}
-              <Divider className="my-4" />
-              <div className="grid grid-cols-3 gap-3">
-                <LegendItem color="bg-accent-600" label="Malicious" />
-                <LegendItem color="bg-amber-500" label="Suspicious" />
-                <LegendItem color="bg-emerald-500" label="Clean" />
-              </div>
+              <p className="text-[10px] text-ink-600 mt-3">
+                Relationships between these entities are in the Relationship Graph below.
+              </p>
             </Card>
 
             <Card className="col-span-5 p-5">
@@ -340,10 +335,8 @@ export function InfrastructurePage() {
           </div>
 
           {/* Frontend F2 — real Cytoscape-backed relationship graph from
-              GET /emails/:emailId/graph. Additive: the existing
-              "Infrastructure Relationships" placeholder card above (fed by
-              mapDetailedApiToInfrastructure, edges always []) and the GeoIP
-              map are both untouched. */}
+              GET /emails/:emailId/graph. The "Observed Infrastructure" card
+              above only lists the entities found; relationships live here. */}
           <Card className="mt-5 p-5">
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-2">
@@ -453,7 +446,6 @@ function CandidateIpCard({ geo, status }: { geo: MappedGeoEntry; status: string 
         <MiniField label="ISP" value={geoValue(geo.isp)} provenance="intel" />
         <MiniField label="ASN" value={geoValue(geo.asn)} provenance="intel" />
         <MiniField label="Hosting / Org" value={geoValue(geo.hosting || geo.organization)} provenance="intel" />
-        <MiniField label="Observed In" value="Received chain / header IP" provenance="observed" />
       </div>
     </div>
   );
@@ -474,85 +466,6 @@ function MiniField({ label, value, provenance }: { label: string; value: string 
       ) : (
         <span className="mono text-[11px] text-ink-300 truncate">{value}</span>
       )}
-    </div>
-  );
-}
-
-function RelationshipGraph({ nodes, edges }: { nodes: InfraNode[]; edges: InfraEdge[] }) {
-  return (
-    <div className="relative w-full h-80 bg-base-950/40 rounded-lg border border-base-500/15 overflow-hidden">
-      <div className="absolute inset-0 bg-grid-subtle bg-grid-sm opacity-50" />
-
-      <svg className="absolute inset-0 w-full h-full" viewBox="0 0 100 100" preserveAspectRatio="none">
-        {edges.map((edge, i) => {
-          const from = nodes.find((n) => n.id === edge.from);
-          const to = nodes.find((n) => n.id === edge.to);
-          if (!from || !to) return null;
-          return (
-            <g key={i}>
-              <line
-                x1={from.x}
-                y1={from.y}
-                x2={to.x}
-                y2={to.y}
-                stroke="rgba(208,0,0,0.15)"
-                strokeWidth="0.2"
-                strokeDasharray="0.5 0.5"
-              />
-              <text
-                x={(from.x + to.x) / 2}
-                y={(from.y + to.y) / 2 - 0.5}
-                fill="rgba(115,115,115,0.6)"
-                fontSize="1.5"
-                textAnchor="middle"
-                className="mono"
-              >
-                {edge.label}
-              </text>
-            </g>
-          );
-        })}
-      </svg>
-
-      {nodes.map((node) => {
-        const Icon = nodeIcons[node.type];
-        return (
-          <div
-            key={node.id}
-            className="absolute -translate-x-1/2 -translate-y-1/2"
-            style={{ left: `${node.x}%`, top: `${node.y}%` }}
-          >
-            <div
-              className={cn(
-                'flex items-center justify-center w-10 h-10 rounded-lg border transition-all',
-                statusColors[node.status]
-              )}
-              style={{
-                boxShadow:
-                  node.status === 'malicious'
-                    ? '0 0 12px -2px rgba(208,0,0,0.3)'
-                    : node.status === 'suspicious'
-                    ? '0 0 8px -2px rgba(245,158,11,0.2)'
-                    : 'none',
-              }}
-            >
-              <Icon className="w-4 h-4" />
-            </div>
-            <div className="absolute top-full left-1/2 -translate-x-1/2 mt-1 whitespace-nowrap">
-              <span className="mono text-[9px] text-ink-500">{node.label}</span>
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-function LegendItem({ color, label }: { color: string; label: string }) {
-  return (
-    <div className="flex items-center gap-2">
-      <span className={cn('w-2 h-2 rounded-full', color)} />
-      <span className="text-[10px] font-medium text-ink-500 uppercase tracking-wider">{label}</span>
     </div>
   );
 }

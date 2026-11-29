@@ -357,6 +357,20 @@ export async function scanEmail(file: File) {
 // configured, if the most recent poll cycle failed outright (see
 // gmailClient.ts's pollInbox catch path) — that's a distinct state from
 // "polled successfully, found 0 new messages" (which is 0, not null).
+// Unauthenticated liveness probe (GET /api/v1/health). Deliberately plain
+// fetch, not apiFetch: a failure here means "backend unreachable", and it
+// must never be mistaken for an expired session.
+export async function getBackendHealth(): Promise<boolean> {
+  try {
+    const response = await fetch("/api/v1/health", {
+      signal: AbortSignal.timeout(5000),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
 export interface ApiGmailStatus {
   configured: boolean;
   lastPollAt: string | null;

@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { NavLink } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -13,6 +14,9 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { StatusDot } from '@/components/ui/Primitives';
+import { getBackendHealth } from '@/api/api';
+
+const HEALTH_POLL_MS = 15_000;
 
 const navItems = [
   { to: '/', label: 'Overview', icon: LayoutDashboard },
@@ -27,6 +31,22 @@ const navItems = [
 ];
 
 export function Sidebar() {
+  const [backendStatus, setBackendStatus] = useState<'checking' | 'online' | 'offline'>('checking');
+
+  useEffect(() => {
+    let cancelled = false;
+    const check = async () => {
+      const ok = await getBackendHealth();
+      if (!cancelled) setBackendStatus(ok ? 'online' : 'offline');
+    };
+    check();
+    const interval = setInterval(check, HEALTH_POLL_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, []);
+
   return (
     <aside className="w-60 shrink-0 h-screen sticky top-0 bg-base-900 border-r border-base-500/30 flex flex-col print:hidden">
       {/* Logo / Brand */}
@@ -83,19 +103,13 @@ export function Sidebar() {
         })}
       </nav>
 
-      {/* System status */}
-      <div className="px-4 py-3.5 border-t border-base-500/20 space-y-2.5">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <StatusDot status="online" />
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-400">
-              System Online
-            </span>
-          </div>
-        </div>
-        <div className="flex items-center justify-between text-[9px] text-ink-600 mono">
-          <span>ENGINE v4.2.1</span>
-          <span>SIG: 2026.08.23</span>
+      {/* System status: reflects a real backend health check */}
+      <div className="px-4 py-3.5 border-t border-base-500/20">
+        <div className="flex items-center gap-2">
+          <StatusDot status={backendStatus === 'online' ? 'online' : backendStatus === 'offline' ? 'critical' : 'idle'} />
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-400">
+            {backendStatus === 'online' ? 'Backend Online' : backendStatus === 'offline' ? 'Backend Unreachable' : 'Checking Backend'}
+          </span>
         </div>
       </div>
     </aside>
