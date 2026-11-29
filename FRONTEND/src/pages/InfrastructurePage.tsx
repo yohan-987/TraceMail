@@ -242,8 +242,17 @@ export function InfrastructurePage() {
 
   const { geoData, infraNodes, infraEdges } = mappedInfra;
   
-  const candidateGeo = geoData.filter((g) => g.lat !== null && g.lon !== null);
-  const unresolvedGeo = geoData.filter((g) => g.lat === null || g.lon === null);
+  // Memoised so the map receives the same array until the data changes;
+  // a new array on every render makes the map re-fit its bounds and undo
+  // the user's pan/zoom.
+  const candidateGeo = useMemo(
+    () => geoData.filter((g) => g.lat !== null && g.lon !== null),
+    [geoData]
+  );
+  const unresolvedGeo = useMemo(
+    () => geoData.filter((g) => g.lat === null || g.lon === null),
+    [geoData]
+  );
 
   // Use the real, already-fetched lightweight record from availableEmails —
   // never a fabricated stub — so InvestigationShell/CaseSelector always

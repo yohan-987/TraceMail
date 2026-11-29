@@ -43,9 +43,9 @@ const ActiveCaseContext = createContext<ActiveCaseContextValue | null>(null);
 // project's own established tradeoff elsewhere (Gmail polling itself,
 // GmailStatusIndicator.tsx) of "near-real-time at a fraction of the
 // setup cost" rather than new realtime infrastructure. A GET /emails
-// call against a flat-file store with a handful of records is cheap
-// enough that 10s is safe to leave running indefinitely, not just for
-// a short test session.
+// call against a flat-file store with a handful of records is cheap,
+// but each call makes the backend re-read every stored email, so polling
+// pauses while the tab is hidden (see below).
 const POLL_INTERVAL_MS = 4_000;
 
 export function ActiveCaseProvider({ children }: { children: ReactNode }) {
@@ -69,7 +69,12 @@ export function ActiveCaseProvider({ children }: { children: ReactNode }) {
     try {
       const response = await getEmails({ limit: 200, sort: 'date' });
       const mappedData = response.items.map(mapApiEmailToUiEmail);
-      setAvailableEmails(mappedData);
+      // Keep the previous array when nothing changed. A new array every
+      // poll re-rendered every consumer, and the Infrastructure map
+      // re-fitted its bounds, undoing the user's pan/zoom.
+      setAvailableEmails((prev) =>
+        JSON.stringify(prev) === JSON.stringify(mappedData) ? prev : mappedData
+      );
     } catch (err) {
       console.error('Failed to refresh email list:', err);
     } finally {
@@ -85,10 +90,17 @@ export function ActiveCaseProvider({ children }: { children: ReactNode }) {
     // is skipped rather than stacking concurrent requests.
     refreshEmails();
 
-    const interval = setInterval(refreshEmails, POLL_INTERVAL_MS);
+    // Skip ticks while the tab is in the background, and catch up as soon
+    // as it is visible again.
+    const tick = () => {
+      if (!document.hidden) refreshEmails();
+    };
+    const interval = setInterval(tick, POLL_INTERVAL_MS);
+    document.addEventListener('visibilitychange', tick);
 
     return () => {
       clearInterval(interval);
+      document.removeEventListener('visibilitychange', tick);
     };
   }, [refreshEmails]);
 
