@@ -282,7 +282,9 @@ function AIInvestigationDetail({ emailData }: { emailData: any }) {
   const threatScore = asScore(risk.score);
   const riskLevel = String(risk.level ?? 'UNKNOWN').toUpperCase();
   const classification: string = risk.classification || 'Unknown';
-  const riskConfidencePct = fractionToPercent(risk.confidence);
+  // The backend reports confidence 0 when there is no score; that is "no
+  // confidence figure", not 0%.
+  const riskConfidencePct = threatScore === null ? null : fractionToPercent(risk.confidence);
   const coveragePct = fractionToPercent(risk.evidenceCoverage);
   const categoryScores: CategoryScores | null = risk.categoryScores ?? null;
   const riskStatus = normalizeAvailability(

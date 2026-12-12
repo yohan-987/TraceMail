@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useLocation } from 'react-router-dom';
+import { isSameOrSubdomain } from '@/lib/domainMatch';
 import { Flag, Search, Filter, Globe, Link2, Hash, Mail, Server, X, ShieldQuestion, AlertTriangle } from 'lucide-react';
 import { Card, SectionLabel, Badge, Divider } from '@/components/ui/Primitives';
 import { useActiveCase } from '@/context/ActiveCaseContext';
@@ -214,7 +215,7 @@ function getIocDetailFields(ioc: ThreatIndicator, emailData: any): DetailField[]
     
     const senderDomain = emailData?.parsedEmail?.from?.[0]?.domain || '';
     const domainRelationship = hostname && senderDomain
-      ? hostname.endsWith(senderDomain)
+      ? isSameOrSubdomain(hostname, senderDomain)
         ? 'Matches sender domain'
         : 'External to sender domain'
       : null;

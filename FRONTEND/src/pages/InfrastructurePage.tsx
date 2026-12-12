@@ -121,7 +121,10 @@ function mapDetailedApiToInfrastructure(apiData: any) {
       city: ipObj.city || 'Unknown',
       lat: hasCoords ? ipObj.latitude : null,
       lon: hasCoords ? ipObj.longitude : null,
-      flag: ipObj.country?.substring(0, 2)?.toUpperCase() || '??',
+      // GeoIP gives a country *name* ("Germany"), not a code; cutting it to two
+      // letters produced wrong codes ("GE", "CH" for China). Only show a code
+      // when the value already is one.
+      flag: /^[A-Za-z]{2}$/.test(ipObj.country ?? '') ? ipObj.country.toUpperCase() : '??',
       isp: ipObj.isp || 'Unknown',
       asn: ipObj.asn || 'Unknown',
       organization: ipObj.organization,
@@ -199,6 +202,11 @@ export function InfrastructurePage() {
           setIsLoadingDetails(false);
         }
       });
+
+    // Drop the previous email's campaign and graph data now, so it is not shown
+    // under this email's header while the new responses are in flight.
+    setRelatedEmails(null);
+    setEmailGraph(null);
 
     getRelatedEmails(infrastructureSelectedEmailId)
       .then((data) => {

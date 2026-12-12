@@ -53,9 +53,10 @@ interface BackendEmailDetail {
     subject?: string;
     from?: Array<{ email?: string; displayName?: string; localPart?: string; domain?: string }>;
     to?: Array<{ email?: string }>;
+    replyTo?: Array<{ email?: string }>;
     date?: string;
     headers?: { raw?: Array<{ name: string; value: string }>; normalized?: Record<string, string> };
-    attachments?: Array<{ filename?: string; contentType?: string; mimeType?: string; size?: number; sha256?: string; hash?: string }>;
+    attachments?: Array<{ filename?: string; mimeType?: string; sizeBytes?: number; sha256?: string }>;
   };
   headerAnalysis?: {
     anomalies?: Array<{ message: string }>;
@@ -103,6 +104,8 @@ export interface MappedForensicEmail {
   caseId: string;
   subject: string;
   sender: string;
+  // Parsed Reply-To address; null when the email has none.
+  replyTo: string | null;
   senderName: string;
   senderDomain: string;
   recipient: string;
@@ -127,7 +130,8 @@ export interface MappedForensicEmail {
   earliestReliableOrigin: string | null;
   originBasis: string | null;
   routingAnomalies: string[];
-  attachments: Array<any>;
+  // null = the parsed email was missing, which is not the same as "no attachments".
+  attachments: Array<any> | null;
   evidenceSha256: string;
   // Prompt 5 — forensic-safe forwarded-email model.
   isForwarded: boolean;
@@ -202,6 +206,7 @@ function mapDetailedApiToScannedEmail(apiData: BackendEmailDetail): MappedForens
     
     subject: apiData.parsedEmail?.subject || 'No Subject',
     sender: fromObj.email || 'Unknown Sender',
+    replyTo: apiData.parsedEmail?.replyTo?.[0]?.email || null,
     senderName: fromObj.displayName || fromObj.localPart || 'Unknown',
     senderDomain: fromObj.domain || 'Unknown',
     recipient: toObj.email || '',
@@ -228,7 +233,7 @@ function mapDetailedApiToScannedEmail(apiData: BackendEmailDetail): MappedForens
     earliestReliableOrigin: apiData.headerAnalysis?.earliestOrigin?.earliestReliableOrigin ?? null,
     originBasis: apiData.headerAnalysis?.earliestOrigin?.basis ?? null,
     routingAnomalies: apiData.headerAnalysis?.earliestOrigin?.routingAnomalies ?? [],
-    attachments: apiData.parsedEmail?.attachments || [],
+    attachments: apiData.parsedEmail ? apiData.parsedEmail.attachments ?? [] : null,
     evidenceSha256: apiData.evidence?.sha256 || 'N/A',
 
     // Prompt 5: never assume the outer From is the original author when
@@ -409,8 +414,14 @@ function HeadersView({ headers }: { headers: any }) {
   );
 }
 
+// Compare bare addresses, case-insensitively; the raw header may carry a
+// display name ("Name <a@b>") that is not a real difference.
+function replyToDiffers(email: MappedForensicEmail): boolean {
+  return email.replyTo !== null && email.replyTo.toLowerCase() !== email.sender.toLowerCase();
+}
+
 function SenderView({ email }: { email: MappedForensicEmail }) {
-  const replyTo = getHeaderValue(email.headers, 'Reply-To');
+  const replyToMismatch = replyToDiffers(email);
   const returnPath = getHeaderValue(email.headers, 'Return-Path');
   const xMailer = getHeaderValue(email.headers, 'X-Mailer');
   const messageId = getHeaderValue(email.headers, 'Message-ID');
@@ -449,7 +460,7 @@ function SenderView({ email }: { email: MappedForensicEmail }) {
           ) : null}
           <Field label="Display Name" value={email.senderName} danger={email.senderAnomalies.length > 0} note={email.senderAnomalies[0]} />
           <Field label="From Address" value={email.sender} mono danger={email.senderAnomalies.length > 0} />
-          <Field label="Reply-To" value={replyTo} mono danger={replyTo !== 'N/A' && replyTo !== email.sender} note={replyTo !== email.sender ? 'Differs from From address' : undefined} />
+          <Field label="Reply-To" value={email.replyTo ?? 'Not set'} mono danger={replyToMismatch} note={replyToMismatch ? 'Differs from From address' : undefined} />
           <Field label="Return-Path" value={returnPath} mono />
           <Field label="X-Mailer" value={xMailer} mono note={xMailer.includes('PHPMailer') || xMailer.includes('RoundCube') ? 'Commonly used in phishing kits' : undefined} danger={xMailer.includes('PHPMailer')} />
         </div>
@@ -629,7 +640,7 @@ function ChainView({
 }
 
 function AttachmentsView({ email }: { email: MappedForensicEmail }) {
-  const attachments = email.attachments || [];
+  const attachments = email.attachments ?? [];
   return (
     <Card className="p-5">
       <div className="flex items-center justify-between mb-5">
@@ -650,14 +661,18 @@ function AttachmentsView({ email }: { email: MappedForensicEmail }) {
                 <div className="flex-1 min-w-0">
                   <div className="text-[13px] font-semibold text-ink-100 mono">{att.filename || `attachment-${i + 1}`}</div>
                   <div className="grid grid-cols-3 gap-3 mt-3">
-                    <ChainField label="MIME Type" value={att.contentType || att.mimeType || 'application/octet-stream'} mono />
-                    <ChainField label="Size" value={att.size ? `${att.size} B` : 'Unknown'} />
-                    <ChainField label="SHA-256" value={att.sha256 || att.hash || 'N/A'} mono />
+                    <ChainField label="MIME Type" value={att.mimeType || 'Unknown'} mono />
+                    <ChainField label="Size" value={typeof att.sizeBytes === 'number' ? `${att.sizeBytes.toLocaleString()} B` : 'Unknown'} />
+                    <ChainField label="SHA-256" value={att.sha256 || 'N/A'} mono />
                   </div>
                 </div>
               </div>
             </div>
           ))}
+        </div>
+      ) : email.attachments === null ? (
+        <div className="flex items-center gap-2 text-[12px] text-ink-400">
+          <Info className="w-3.5 h-3.5" /> Attachment data is unavailable for this email
         </div>
       ) : (
         <div className="flex items-center gap-2 text-[12px] text-emerald-400">
@@ -752,10 +767,9 @@ function ChainField({ label, value, mono }: { label: string; value: string; mono
 }
 
 function renderForensicsPreview(email: MappedForensicEmail, onInvestigate: () => void) {
-  const replyTo = getHeaderValue(email.headers, 'Reply-To');
   const returnPath = getHeaderValue(email.headers, 'Return-Path');
   const messageId = getHeaderValue(email.headers, 'Message-ID');
-  const replyToMismatch = !!replyTo && replyTo !== 'N/A' && replyTo !== email.sender;
+  const replyToMismatch = replyToDiffers(email);
   const attachmentCount = (email.attachments || []).length;
 
   return (
@@ -776,7 +790,7 @@ function renderForensicsPreview(email: MappedForensicEmail, onInvestigate: () =>
       <div className="grid grid-cols-1 gap-2.5 mb-4">
         <PreviewField
           label="Reply-To"
-          value={replyTo || 'N/A'}
+          value={email.replyTo ?? 'Not set'}
           mono
           valueClassName={replyToMismatch ? 'text-accent-400' : undefined}
         />
