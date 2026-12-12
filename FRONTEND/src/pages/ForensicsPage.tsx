@@ -32,6 +32,7 @@ import { mapApiEmailToUiEmail } from '@/api/emailMapper';
 import { classificationBadge, normalizeAuthResult, scoreText, verdictView } from '@/lib/verdict';
 import { DetailLoadError } from '@/components/DetailLoadError';
 import { useRouteEmailId } from '@/lib/useRouteEmailId';
+import { splitAnomalies, isDisplayNameAnomaly } from '@/lib/anomalies';
 
 // --- TYPES ---
 interface BackendEmailDetail {
@@ -59,7 +60,7 @@ interface BackendEmailDetail {
     attachments?: Array<{ filename?: string; mimeType?: string; sizeBytes?: number; sha256?: string }>;
   };
   headerAnalysis?: {
-    anomalies?: Array<{ message: string }>;
+    anomalies?: Array<{ type?: string; message: string }>;
     receivedChain?: Array<{ hop: number; fromHostname?: string; fromIp?: string; fromIpClassification?: string; byHostname?: string; timestampIso?: string; timestampRaw?: string; rawHeader?: string }>;
     // Frontend F3 — Backend Batch 3 (earliest reliable sending node) has
     // not merged yet. These field names and this nesting under
@@ -122,6 +123,10 @@ export interface MappedForensicEmail {
   authenticationSummary: string;
   whyFlagged: string[];
   senderAnomalies: string[];
+  identityAnomalies: string[];
+  technicalAnomalies: string[];
+  displayNameAnomaly: string | null;
+  headerAnalysisAvailable: boolean;
   headers: Array<{ name: string; value: string }> | Record<string, string>;
   receivedChain: Array<any>;
   // Frontend F3 — null/empty until Backend Batch 3 lands (see the
@@ -226,6 +231,10 @@ function mapDetailedApiToScannedEmail(apiData: BackendEmailDetail): MappedForens
     
     whyFlagged: apiData.explanations?.map((e) => e.message) || [],
     senderAnomalies: apiData.headerAnalysis?.anomalies?.map((a) => a.message) || [],
+    identityAnomalies: splitAnomalies(apiData.headerAnalysis?.anomalies ?? []).identity.map((a) => a.message),
+    technicalAnomalies: splitAnomalies(apiData.headerAnalysis?.anomalies ?? []).technical.map((a) => a.message),
+    displayNameAnomaly: apiData.headerAnalysis?.anomalies?.find(isDisplayNameAnomaly)?.message ?? null,
+    headerAnalysisAvailable: apiData.headerAnalysis?.anomalies !== undefined,
     
     headers: apiData.parsedEmail?.headers?.raw || apiData.parsedEmail?.headers?.normalized || {},
     receivedChain: mappedChain,
@@ -458,8 +467,8 @@ function SenderView({ email }: { email: MappedForensicEmail }) {
               <Divider />
             </>
           ) : null}
-          <Field label="Display Name" value={email.senderName} danger={email.senderAnomalies.length > 0} note={email.senderAnomalies[0]} />
-          <Field label="From Address" value={email.sender} mono danger={email.senderAnomalies.length > 0} />
+          <Field label="Display Name" value={email.senderName} danger={email.displayNameAnomaly !== null} note={email.displayNameAnomaly ?? undefined} />
+          <Field label="From Address" value={email.sender} mono danger={email.identityAnomalies.length > 0} />
           <Field label="Reply-To" value={email.replyTo ?? 'Not set'} mono danger={replyToMismatch} note={replyToMismatch ? 'Differs from From address' : undefined} />
           <Field label="Return-Path" value={returnPath} mono />
           <Field label="X-Mailer" value={xMailer} mono note={xMailer.includes('PHPMailer') || xMailer.includes('RoundCube') ? 'Commonly used in phishing kits' : undefined} danger={xMailer.includes('PHPMailer')} />
@@ -470,9 +479,11 @@ function SenderView({ email }: { email: MappedForensicEmail }) {
           <AlertCircle className="w-3.5 h-3.5 text-accent-500" />
           <SectionLabel>Identity Anomalies</SectionLabel>
         </div>
-        {email.senderAnomalies.length > 0 ? (
+        {!email.headerAnalysisAvailable ? (
+          <div className="text-[12px] text-ink-500">Header analysis unavailable</div>
+        ) : email.identityAnomalies.length > 0 ? (
           <div className="space-y-3">
-            {email.senderAnomalies.map((anomaly: string, i: number) => (
+            {email.identityAnomalies.map((anomaly: string, i: number) => (
               <Anomaly key={i} text={anomaly} />
             ))}
           </div>
@@ -480,6 +491,16 @@ function SenderView({ email }: { email: MappedForensicEmail }) {
           <div className="flex items-center gap-2 text-[12px] text-emerald-400">
             <CheckCircle className="w-3.5 h-3.5" />
             No sender identity anomalies detected
+          </div>
+        )}
+        {email.technicalAnomalies.length > 0 && (
+          <div className="mt-4 pt-4 border-t border-base-500/15">
+            <SectionLabel className="block mb-2.5">Authentication &amp; Header Anomalies</SectionLabel>
+            <div className="space-y-3">
+              {email.technicalAnomalies.map((anomaly: string, i: number) => (
+                <Anomaly key={i} text={anomaly} />
+              ))}
+            </div>
           </div>
         )}
       </Card>

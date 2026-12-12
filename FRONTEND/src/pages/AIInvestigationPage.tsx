@@ -56,6 +56,7 @@ import {
   probabilityToPercent,
   resolveRiskDimensions,
   usableCategoryScore,
+  categoryStatusLabel,
   type AuthTone,
   type AvailabilityStatus,
   type CategoryScores,
@@ -615,7 +616,7 @@ function RiskEngineSection({
                       {value === null ? 'N/A' : value}
                     </div>
                     {value === null && (
-                      <div className="text-[9px] font-semibold uppercase tracking-wider text-ink-500">Unavailable</div>
+                      <div className="text-[9px] font-semibold uppercase tracking-wider text-ink-500">{categoryStatusLabel(categoryScores[key])}</div>
                     )}
                   </div>
                   <div className="mt-2 h-1 rounded-full bg-base-500/40 overflow-hidden" aria-hidden="true">
@@ -665,7 +666,7 @@ function RiskDimensionsSection({ dims }: { dims: ResolvedRiskDimensions }) {
               <div className="min-w-0 flex-1">
                 <div className="text-[13px] text-ink-200">{d.label}</div>
                 <div className="text-[10px] leading-snug text-ink-500">
-                  {d.value === null ? 'No reliable assessment was returned for this dimension.' : d.basis}
+                  {d.value === null ? 'No usable score for this dimension (not applicable or not assessed).' : d.basis}
                 </div>
               </div>
               {d.value === null ? (
