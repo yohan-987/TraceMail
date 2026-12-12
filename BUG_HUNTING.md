@@ -27,11 +27,12 @@ Nothing here was run in a browser unless a line says so.
 | `1ff7ad5` | 49, 40 (and docs for 41, 42): reports print in full; optional `TRUST_PROXY` for the secure cookie | `components/layout/Layout.tsx`, `index.css`, backend `app.ts`, `.env.example` | none |
 | `d5a968a` | 61: 52 failing backend tests; adds coverage for the login gate | 11 backend test files now use a logged-in agent | `tests/helpers/auth.ts`, `tests/auth-gate.test.ts` |
 | `7b21b35` | 8, 10, 12, 15, 53, 55 and part of 13: attachment size, look-alike link match, Reply-To, 0% confidence, country badge, stale graph on switch | `pages/ForensicsPage.tsx`, `IndicatorsPage.tsx`, `InfrastructurePage.tsx`, `AIInvestigationPage.tsx` | `lib/domainMatch.ts`, `tests/domainMatch.test.ts` |
-| (this commit) | Adds this file and the rule to keep it updated | `CLAUDE.md` | `BUG_HUNTING.md` |
+| `ee9723a` | Adds this file and the rule to keep it updated | `CLAUDE.md` | `BUG_HUNTING.md` |
+| (this commit) | 9, 14: Indicators no longer calls anything "Verified"; look-alike and DNS rows use real data; one honest "Extracted At" time | `pages/IndicatorsPage.tsx` | none |
 
 ## Current checks (last run on this branch)
 
-- Findings: 30 fixed, 6 partly fixed or documented, 25 open (61 total). Recount when you update the list.
+- Findings: 32 fixed, 6 partly fixed or documented, 23 open (61 total). Recount when you update the list.
 - Frontend `npm test`: 44 pass. Backend `npm test`: 306 pass.
 - Frontend `npm run typecheck`: one error, the old `cytoscape.Stylesheet` one (finding 59, left alone on purpose). Backend typecheck is clean.
 - Lint: the original `no-explicit-any` errors remain; no new ones were added.
@@ -47,12 +48,12 @@ Nothing here was run in a browser unless a line says so.
 6. **[Fixed ee6cac6]** [V] `emailMapper.ts`: `authResult` maps anything not 'pass'/'fail' to 'none'. Backend `AuthResult` also has softfail, neutral, temperror, permerror, unknown. `types/email.ts:84-86` types spf/dkim/dmarc as `'pass'|'fail'|'none'`. `AuthChip` (`InvestigationWorkspace.tsx:233`) treats everything except 'pass' as red/fail.
 7. **[Fixed ee6cac6]** [V] `ScannerPage.tsx`: DKIM danger flag tests `=== 'none'` while SPF/DMARC test `=== 'fail'`. Inconsistent.
 8. **[Fixed 7b21b35]** [V] `ForensicsPage.tsx:644`: `att.size`, backend field is `sizeBytes` (`types.ts:40`). Size always "Unknown". Local type at ~:50 declares `size/hash/contentType`, none exist in backend (`mimeType`, `sizeBytes`, `sha256`).
-9. **[Open]** [A] `IndicatorsPage.tsx:90, 96-98`: IP counted "Verified/clean" when GeoIP lookup succeeded. Domain "clean" when WHOIS available even if `domainAgeDays` null. 'malicious' never assigned, so the Malicious stat is always 0. Hashes/emails always "Unavailable".
+9. **[Fixed (this commit)]** [A] `IndicatorsPage.tsx:90, 96-98`: IP counted "Verified/clean" when GeoIP lookup succeeded. Domain "clean" when WHOIS available even if `domainAgeDays` null. 'malicious' never assigned, so the Malicious stat is always 0. Hashes/emails always "Unavailable".
 10. **[Fixed 7b21b35]** [V] `IndicatorsPage.tsx:215`: `hostname.endsWith(senderDomain)` so `evil-paypal.com` "matches" `paypal.com`. Needs `=== d || endsWith('.'+d)`.
 11. **[Open]** [A] `ForensicsPage.tsx:219, 440-441, 452`: technical anomalies (spf_fail etc.) shown under "Identity Anomalies"; Display Name row red with note "SPF fail".
 12. **[Fixed 7b21b35]** [A] `ForensicsPage.tsx:442`: Reply-To shows "N/A / Differs from From address" when absent; raw header vs bare address gives false mismatch. `parsedEmail.replyTo` unused.
 13. **[Partly fixed 7b21b35 (attachments only; "No flags raised" and null `authentication` still open)]** [A] `ForensicsPage.tsx:218, 227, 653, 680`: null `parsedEmail`/`risk` shown as "No attachments detected" / "No flags raised" with green checks. `authentication` null shows "none".
-14. **[Open]** [A] `IndicatorsPage.tsx:122-123, 189-190`: First/Last Seen both = scan time. "Look-alike" reads `ioc.tags` (always `[]`), never `domainAnalysis.domains[].lookalikeOf`. "DNS Information" hard-coded null though `domainIntelligence.resolvedIps` exists.
+14. **[Fixed (this commit)]** [A] `IndicatorsPage.tsx:122-123, 189-190`: First/Last Seen both = scan time. "Look-alike" reads `ioc.tags` (always `[]`), never `domainAnalysis.domains[].lookalikeOf`. "DNS Information" hard-coded null though `domainIntelligence.resolvedIps` exists.
 15. **[Fixed 7b21b35]** [A] `AIInvestigationPage.tsx:277` (backend `riskEngine.ts` ~302): backend returns `confidence: 0` when score is null; page shows "0%" next to "N/A".
 16. **[Open]** [A] `AIInvestigationPage.tsx:589-610, 658`: NOT_APPLICABLE / INCONCLUSIVE categories shown as "Unavailable"; text "No reliable assessment was returned" is wrong for "nothing to check".
 17. **[Fixed ee6cac6]** [V] `InvestigationWorkspace.tsx:129, 135, 153`: `isThreat = threatScore >= 60` drives badge and score colour. Same binary logic as 4. Safe/inconclusive show the neutral badge, suspicious (35-59) is not flagged.
