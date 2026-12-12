@@ -61,6 +61,8 @@ These rules lean toward caution over speed. For trivial edits, use judgment.
 - Fetch full history (`git fetch --unshallow`) before amending, rebasing or
   rewriting anything; doing it in a shallow clone silently drops parent
   commits.
+- Keep `BUG_HUNTING.md` current: every bug fix or new finding updates the
+  findings list and adds a row to its commit log in the same commit.
 - Known pre-existing issue: `npm run typecheck` fails on
   `InfrastructurePage.tsx` (`cytoscape` has no exported `Stylesheet`). It is
   unrelated to most changes; do not hide it, and do not fix it unless asked.
