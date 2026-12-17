@@ -26,6 +26,7 @@ import {
   verdictView,
 } from '@/lib/verdict';
 import { cn } from '@/lib/utils';
+import { formatEmailDate } from '@/lib/dates';
 
 export const statusIcon: Record<EmailStatus, typeof ShieldCheck> = {
   safe: ShieldCheck,
@@ -155,7 +156,7 @@ export function EmailPreview({
       <div className="grid grid-cols-2 gap-2.5 mb-4">
         <PreviewField label="Sender" value={email.sender} mono />
         <PreviewField label="Recipient" value={email.recipient} mono />
-        <PreviewField label="Date" value={email.date} mono />
+        <PreviewField label="Date" value={formatEmailDate(email.date)} mono />
         <PreviewField
           label="Threat Score"
           value={scoreText(email.status, email.threatScore)}

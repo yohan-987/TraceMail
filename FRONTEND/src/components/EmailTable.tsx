@@ -15,6 +15,7 @@ import { type ScannedEmail, type EmailStatus } from '@/types/email';
 import { useActiveCase } from '@/context/ActiveCaseContext';
 import { cn } from '@/lib/utils';
 import { scoreText, verdictView } from '@/lib/verdict';
+import { formatEmailDate } from '@/lib/dates';
 
 type SortKey = 'score-desc' | 'score-asc' | 'date-desc' | 'date-asc';
 type StatusFilter = 'all' | 'clean' | 'suspicious' | 'threats';
@@ -286,7 +287,7 @@ function EmailTableRow({ email, isSelected, onClick }: { email: ScannedEmail; is
         <span className="shrink-0">·</span>
         <span className="shrink-0">{email.classification}</span>
         <span className="shrink-0">·</span>
-        <span className="mono shrink-0">{email.date}</span>
+        <span className="mono shrink-0">{formatEmailDate(email.date)}</span>
       </div>
     </div>
   );

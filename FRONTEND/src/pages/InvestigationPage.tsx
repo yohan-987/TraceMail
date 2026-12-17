@@ -27,6 +27,7 @@ import {
 } from '@/lib/verdict';
 import { cn } from '@/lib/utils';
 import { useRouteEmailId } from '@/lib/useRouteEmailId';
+import { formatEmailDate } from '@/lib/dates';
 
 export function InvestigationPage() {
   // Locally-owned selection — this page's own `investigationSelectedEmailId`.
@@ -126,7 +127,7 @@ export function InvestigationPage() {
       <div className="flex items-end justify-between mb-6">
         <div>
           <h1 className="text-xl font-bold text-ink-50">{activeEmail.subject}</h1>
-          <p className="text-xs text-ink-500 mt-1 mono">{activeEmail.id} · {activeEmail.sender} · {activeEmail.date}</p>
+          <p className="text-xs text-ink-500 mt-1 mono">{activeEmail.id} · {activeEmail.sender} · {formatEmailDate(activeEmail.date)}</p>
         </div>
         <div className="flex items-center gap-2">
           <Badge variant={verdict.badge}>{activeEmail.riskLevel}</Badge>

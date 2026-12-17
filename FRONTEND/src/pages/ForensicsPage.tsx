@@ -33,6 +33,7 @@ import { classificationBadge, normalizeAuthResult, scoreText, verdictView } from
 import { DetailLoadError } from '@/components/DetailLoadError';
 import { useRouteEmailId } from '@/lib/useRouteEmailId';
 import { splitAnomalies, isDisplayNameAnomaly } from '@/lib/anomalies';
+import { formatEmailDate } from '@/lib/dates';
 
 // --- TYPES ---
 interface BackendEmailDetail {
@@ -512,7 +513,7 @@ function SenderView({ email }: { email: MappedForensicEmail }) {
         </div>
         <div className="grid grid-cols-4 gap-3">
           <Field label="Message-ID" value={messageId} mono />
-          <Field label="Date" value={email.date} mono />
+          <Field label="Date" value={formatEmailDate(email.date)} mono />
           <Field label="MIME Version" value={mimeVersion} mono />
           <Field label="Size" value={email.size} mono />
           <Field label="Content-Type" value={contentType} mono />

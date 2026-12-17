@@ -29,6 +29,7 @@ import { cn } from '@/lib/utils';
 import { scanEmail, getEmail } from '@/api/api';
 import { mapApiEmailToUiEmail } from '@/api/emailMapper';
 import { type ScannedEmail } from '@/types/email';
+import { formatEmailDate } from '@/lib/dates';
 
 type ScannerPhase = 'idle' | 'scanning' | 'result';
 
@@ -239,7 +240,7 @@ export function ScannerPage() {
                     <div className="space-y-3 text-sm">
                       <DataRow label="Subject" value={analyzedEmail.subject} />
                       <DataRow label="Sender" value={analyzedEmail.sender} mono />
-                      <DataRow label="Date" value={analyzedEmail.date} mono />
+                      <DataRow label="Date" value={formatEmailDate(analyzedEmail.date)} mono />
                       <DataRow label="Size" value={pendingFile ? formatBytes(pendingFile.size) : 'Unknown'} mono />
                       <DataRow label="SPF" value={authLabel(analyzedEmail.spf)} valueClass={AUTH_TONE_TEXT[authDisplayTone(analyzedEmail.spf)]} />
                       <DataRow label="DKIM" value={authLabel(analyzedEmail.dkim)} valueClass={AUTH_TONE_TEXT[authDisplayTone(analyzedEmail.dkim)]} />
