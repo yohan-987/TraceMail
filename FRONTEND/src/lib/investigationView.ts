@@ -145,6 +145,17 @@ export function usableCategoryScore(entry: CategoryScoreEntry | null | undefined
   return asScore(entry.score);
 }
 
+/** Short label for a category that has no usable score, so "nothing to check"
+ *  (e.g. no URLs in the email) is not shown as a failure to get data. */
+export function categoryStatusLabel(entry: CategoryScoreEntry | null | undefined): string {
+  switch (String(entry?.status ?? '').toUpperCase()) {
+    case 'NOT_APPLICABLE': return 'Not applicable';
+    case 'INCONCLUSIVE': return 'Inconclusive';
+    case 'ERROR': return 'Error';
+    default: return 'Unavailable';
+  }
+}
+
 /** Ordered list of category keys to render: the five canonical ones
  *  first, then any additional keys the backend may have added. */
 export function orderedCategoryKeys(categoryScores: CategoryScores | null | undefined): string[] {

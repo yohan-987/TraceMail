@@ -19,8 +19,10 @@ import { Card, SectionLabel, Badge, Divider } from '@/components/ui/Primitives';
 import { PreviewField } from '@/components/InvestigationWorkspace';
 import { type EmailStatus, type ScannedEmail } from '@/types/email';
 import { useActiveCase } from '@/context/ActiveCaseContext';
+import { formatEmailDate, emailDateValue } from '@/lib/dates';
 import { getRelatedEmails, type ApiRelatedEmails, type ApiRecommendation } from '@/api/api';
 import { cn } from '@/lib/utils';
+import { classificationBadge, scoreText, verdictView } from '@/lib/verdict';
 
 type FilterKey = 'all' | 'safe' | 'suspicious' | 'malicious' | 'inconclusive';
 type SortKey = 'score-desc' | 'score-asc' | 'date-desc' | 'date-asc';
@@ -56,6 +58,10 @@ const statusColor: Record<EmailStatus, string> = {
 function getRecommendedAction(email: ScannedEmail): ApiRecommendation | null {
   return email.recommendedActions?.[0] ?? null;
 }
+
+// The shared list is fetched with limit 200 (ActiveCaseContext); once it is
+// full, older emails of the same case may be missing from the count.
+const EMAIL_LIST_LIMIT = 200;
 
 /** Related-email count is computed from the real, already-fetched
  *  availableEmails list — how many OTHER emails carry the same
@@ -139,8 +145,8 @@ export function CasesPage() {
       switch (sortKey) {
         case 'score-desc': return b.threatScore - a.threatScore;
         case 'score-asc': return a.threatScore - b.threatScore;
-        case 'date-desc': return b.date.localeCompare(a.date);
-        case 'date-asc': return a.date.localeCompare(b.date);
+        case 'date-desc': return emailDateValue(b.date) - emailDateValue(a.date);
+        case 'date-asc': return emailDateValue(a.date) - emailDateValue(b.date);
       }
     });
 
@@ -352,13 +358,13 @@ function CaseRow({
         <span className="text-[12px] text-ink-300 truncate max-w-[220px] block">{email.subject}</span>
       </td>
       <td>
-        <span className={cn('text-[13px] font-bold tabular-nums', statusColor[email.status])}>{email.threatScore}</span>
+        <span className={cn('text-[13px] font-bold tabular-nums', statusColor[email.status])}>{scoreText(email.status, email.threatScore)}</span>
       </td>
       <td>
         <span className="text-[11px] text-ink-400">{email.classification}</span>
       </td>
       <td>
-        <span className="mono text-[10px] text-ink-500">{email.date}</span>
+        <span className="mono text-[10px] text-ink-500">{formatEmailDate(email.date)}</span>
       </td>
       <td className="text-center pr-5">
         {isLastViewed && <Star className="w-3.5 h-3.5 text-accent-500 fill-accent-500 inline" />}
@@ -386,7 +392,7 @@ function CasePreview({
     <div className="flex flex-col h-full">
       <div className="flex items-center justify-between mb-4">
         <SectionLabel>Case Summary</SectionLabel>
-        <Badge variant={email.threatScore >= 60 ? 'danger' : 'neutral'}>{email.classification}</Badge>
+        <Badge variant={classificationBadge(email.status)}>{email.classification}</Badge>
       </div>
 
       <div className="flex items-start gap-3 mb-4">
@@ -403,8 +409,8 @@ function CasePreview({
         <PreviewField label="Status" value={email.status} valueClassName={statusColor[email.status]} />
         <PreviewField
           label="Threat Score"
-          value={String(email.threatScore)}
-          valueClassName={email.threatScore >= 60 ? 'text-accent-400' : 'text-emerald-400'}
+          value={scoreText(email.status, email.threatScore)}
+          valueClassName={verdictView(email.status).textClass}
         />
       </div>
 
@@ -426,7 +432,7 @@ function CasePreview({
         <div className="text-[9px] font-semibold uppercase tracking-wider text-ink-500 mb-1">Related Emails In Case</div>
         <div className="text-[12px] text-ink-200">
           {email.caseId
-            ? `${relatedCount} other email${relatedCount === 1 ? '' : 's'} in ${email.caseId}`
+            ? `${relatedCount}${allEmails.length >= EMAIL_LIST_LIMIT ? '+' : ''} other email${relatedCount === 1 ? '' : 's'} in ${email.caseId}${allEmails.length >= EMAIL_LIST_LIMIT ? ' (latest ' + EMAIL_LIST_LIMIT + ' emails loaded)' : ''}`
             : 'Not part of a case'}
         </div>
       </div>

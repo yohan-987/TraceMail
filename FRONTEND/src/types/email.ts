@@ -11,6 +11,18 @@ import type { ApiRecommendation } from '@/api/api';
 
 export type EmailStatus = 'safe' | 'suspicious' | 'malicious' | 'inconclusive';
 
+// Mirrors the backend's authentication result values. 'none' also stands
+// in for "not present in the response".
+export type AuthResultValue =
+  | 'pass'
+  | 'fail'
+  | 'softfail'
+  | 'neutral'
+  | 'temperror'
+  | 'permerror'
+  | 'none'
+  | 'unknown';
+
 // indicators/infraNodes/infraEdges/geoData are always populated as
 // empty arrays by emailMapper.ts today — the real, per-category detail
 // lives on the richer types each deep page fetches directly instead
@@ -81,9 +93,9 @@ export interface ScannedEmail {
   classification: string;
   riskLevel: string;
   threatSummary: string;
-  spf: 'pass' | 'fail' | 'none';
-  dkim: 'pass' | 'fail' | 'none';
-  dmarc: 'pass' | 'fail' | 'none';
+  spf: AuthResultValue;
+  dkim: AuthResultValue;
+  dmarc: AuthResultValue;
   authenticationSummary: string;
   whyFlagged: string[];
   senderAnomalies: string[];
@@ -98,6 +110,11 @@ export interface ScannedEmail {
   // per-email detail (GET /api/v1/emails/:emailId), never the lightweight
   // list summary. Absent (not faked) rather than defaulted, so the UI can
   // tell "not checked yet" apart from "checked, genuinely unavailable".
+  // Real risk-engine confidence and evidence coverage, as 0-1 fractions.
+  // Only present on the full detail shape; null/undefined means the
+  // backend did not report one, never "0%".
+  confidence?: number | null;
+  evidenceCoverage?: number | null;
   mlProbability?: number | null;
   mlStatus?: string;
   aiSummary?: string | null;

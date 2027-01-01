@@ -56,12 +56,15 @@ import {
   probabilityToPercent,
   resolveRiskDimensions,
   usableCategoryScore,
+  categoryStatusLabel,
   type AuthTone,
   type AvailabilityStatus,
   type CategoryScores,
   type LevelTone,
   type ResolvedRiskDimensions,
 } from '@/lib/investigationView';
+import { DetailLoadError } from '@/components/DetailLoadError';
+import { useRouteEmailId } from '@/lib/useRouteEmailId';
 
 // Prompt 12 — AI Investigation UI/UX redesign.
 //
@@ -161,13 +164,17 @@ export function AIInvestigationPage() {
   const [aiSelectedEmailId, setAiSelectedEmailId] = useState<string | null>(
     (location.state as { emailId?: string } | null)?.emailId ?? null
   );
+  useRouteEmailId(setAiSelectedEmailId);
 
   const [activeEmailData, setActiveEmailData] = useState<any | null>(null);
   const [isLoadingDetails, setIsLoadingDetails] = useState(false);
   const [detailsError, setDetailsError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     if (!aiSelectedEmailId) {
+      setIsLoadingDetails(false);
+      setDetailsError(null);
       setActiveEmailData(null);
       setDetailsError(null);
       return;
@@ -201,7 +208,7 @@ export function AIInvestigationPage() {
     return () => {
       cancelled = true;
     };
-  }, [aiSelectedEmailId]);
+  }, [aiSelectedEmailId, reloadKey]);
 
   const handleInvestigate = (emailId: string) => {
     setAiSelectedEmailId(emailId);
@@ -245,9 +252,11 @@ export function AIInvestigationPage() {
           Loading model-assisted analysis...
         </div>
       ) : detailsError ? (
-        <div className="flex items-center justify-center h-[500px] w-full text-accent-500 font-mono text-sm">
-          Error: {detailsError}
-        </div>
+        <DetailLoadError
+          message={detailsError}
+          onRetry={() => setReloadKey((k) => k + 1)}
+          onBack={() => setAiSelectedEmailId(null)}
+        />
       ) : !activeEmailData ? (
         <InvestigationWorkspace
           onInvestigate={(email: any) => handleInvestigate(email.id)}
@@ -274,7 +283,9 @@ function AIInvestigationDetail({ emailData }: { emailData: any }) {
   const threatScore = asScore(risk.score);
   const riskLevel = String(risk.level ?? 'UNKNOWN').toUpperCase();
   const classification: string = risk.classification || 'Unknown';
-  const riskConfidencePct = fractionToPercent(risk.confidence);
+  // The backend reports confidence 0 when there is no score; that is "no
+  // confidence figure", not 0%.
+  const riskConfidencePct = threatScore === null ? null : fractionToPercent(risk.confidence);
   const coveragePct = fractionToPercent(risk.evidenceCoverage);
   const categoryScores: CategoryScores | null = risk.categoryScores ?? null;
   const riskStatus = normalizeAvailability(
@@ -605,7 +616,7 @@ function RiskEngineSection({
                       {value === null ? 'N/A' : value}
                     </div>
                     {value === null && (
-                      <div className="text-[9px] font-semibold uppercase tracking-wider text-ink-500">Unavailable</div>
+                      <div className="text-[9px] font-semibold uppercase tracking-wider text-ink-500">{categoryStatusLabel(categoryScores[key])}</div>
                     )}
                   </div>
                   <div className="mt-2 h-1 rounded-full bg-base-500/40 overflow-hidden" aria-hidden="true">
@@ -655,7 +666,7 @@ function RiskDimensionsSection({ dims }: { dims: ResolvedRiskDimensions }) {
               <div className="min-w-0 flex-1">
                 <div className="text-[13px] text-ink-200">{d.label}</div>
                 <div className="text-[10px] leading-snug text-ink-500">
-                  {d.value === null ? 'No reliable assessment was returned for this dimension.' : d.basis}
+                  {d.value === null ? 'No usable score for this dimension (not applicable or not assessed).' : d.basis}
                 </div>
               </div>
               {d.value === null ? (

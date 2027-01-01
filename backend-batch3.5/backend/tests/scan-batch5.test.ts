@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import fs from "fs";
 import os from "os";
 import path from "path";
-import request from "supertest";
 import { createApp } from "../src/app";
+import { createAuthedAgent } from "./helpers/auth";
 import { resetMlModelCache } from "../src/analyzers/mlClassifier";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "sih-batch5-"));
@@ -16,6 +16,7 @@ delete process.env.GEOIP_API_URL;
 resetMlModelCache();
 
 const app = createApp();
+const agent = createAuthedAgent(app);
 
 function eml(overrides: { from?: string; to?: string; subject?: string; body?: string }): Buffer {
   return Buffer.from(
@@ -77,7 +78,7 @@ describe("Batch 5 email-centric API", { concurrency: false }, () => {
   });
 
   it("GET /emails returns an empty dataset with pagination", async () => {
-    const res = await request(app).get("/api/v1/emails?limit=50&offset=0");
+    const res = await agent.get("/api/v1/emails?limit=50&offset=0");
     assert.equal(res.status, 200);
     assert.deepEqual(res.body, {
       items: [],
@@ -86,7 +87,7 @@ describe("Batch 5 email-centric API", { concurrency: false }, () => {
   });
 
   it("scan → list → detail workflow; scan contract unchanged", async () => {
-    const scan = await request(app)
+    const scan = await agent
       .post("/api/v1/emails/scan")
       .field("caseId", "CASE-004")
       .attach("file", phishingEml(), "phish.eml");
@@ -103,7 +104,7 @@ describe("Batch 5 email-centric API", { concurrency: false }, () => {
 
     const emailId = scan.body.emailId as string;
 
-    const list = await request(app).get("/api/v1/emails");
+    const list = await agent.get("/api/v1/emails");
     assert.equal(list.status, 200);
     const row = list.body.items.find((r: { emailId: string }) => r.emailId === emailId);
     assert.ok(row, "scanned email must appear in GET /emails immediately");
@@ -141,7 +142,7 @@ describe("Batch 5 email-centric API", { concurrency: false }, () => {
       assert.ok(!(key in row), `list row must not include ${key}`);
     }
 
-    const detail = await request(app).get(`/api/v1/emails/${emailId}`);
+    const detail = await agent.get(`/api/v1/emails/${emailId}`);
     assert.equal(detail.status, 200);
     assert.equal(detail.body.emailId, emailId);
     assert.equal(detail.body.caseId, "CASE-004");
@@ -166,21 +167,21 @@ describe("Batch 5 email-centric API", { concurrency: false }, () => {
   });
 
   it("GET /emails/:emailId returns 404 EMAIL_NOT_FOUND for a missing id", async () => {
-    const res = await request(app).get("/api/v1/emails/EMAIL-DOES-NOT-EXIST");
+    const res = await agent.get("/api/v1/emails/EMAIL-DOES-NOT-EXIST");
     assert.equal(res.status, 404);
     assert.equal(res.body.error.code, "EMAIL_NOT_FOUND");
     assert.ok(!JSON.stringify(res.body).includes(dataDir));
   });
 
   it("GET /emails/:emailId returns stored analysis and does not rewrite parsed.json", async () => {
-    const scan = await request(app).post("/api/v1/emails/scan").attach("file", cleanEml(), "clean.eml");
+    const scan = await agent.post("/api/v1/emails/scan").attach("file", cleanEml(), "clean.eml");
     const emailId = scan.body.emailId as string;
     const parsedPath = path.join(dataDir, emailId, "parsed.json");
     const before = fs.statSync(parsedPath);
     const stored = JSON.parse(fs.readFileSync(parsedPath, "utf-8"));
 
-    const first = await request(app).get(`/api/v1/emails/${emailId}`);
-    const second = await request(app).get(`/api/v1/emails/${emailId}`);
+    const first = await agent.get(`/api/v1/emails/${emailId}`);
+    const second = await agent.get(`/api/v1/emails/${emailId}`);
     const after = fs.statSync(parsedPath);
 
     assert.equal(first.status, 200);
@@ -194,24 +195,24 @@ describe("Batch 5 email-centric API", { concurrency: false }, () => {
   });
 
   it("pagination splits a populated dataset", async () => {
-    const a = await request(app)
+    const a = await agent
       .post("/api/v1/emails/scan")
       .attach("file", eml({ subject: "page-a" }), "a.eml");
-    const b = await request(app)
+    const b = await agent
       .post("/api/v1/emails/scan")
       .attach("file", eml({ subject: "page-b" }), "b.eml");
-    const c = await request(app)
+    const c = await agent
       .post("/api/v1/emails/scan")
       .attach("file", eml({ subject: "page-c" }), "c.eml");
 
-    const page1 = await request(app).get("/api/v1/emails?limit=2&offset=0");
+    const page1 = await agent.get("/api/v1/emails?limit=2&offset=0");
     assert.equal(page1.status, 200);
     assert.equal(page1.body.items.length, 2);
     assert.ok(page1.body.pagination.total >= 3);
     assert.equal(page1.body.pagination.limit, 2);
     assert.equal(page1.body.pagination.offset, 0);
 
-    const page2 = await request(app).get("/api/v1/emails?limit=2&offset=2");
+    const page2 = await agent.get("/api/v1/emails?limit=2&offset=2");
     assert.equal(page2.status, 200);
     assert.ok(page2.body.items.length >= 1);
     assert.equal(page2.body.pagination.offset, 2);
@@ -225,7 +226,7 @@ describe("Batch 5 email-centric API", { concurrency: false }, () => {
   });
 
   it("search covers sender, domain, subject, recipient, emailId, and caseId", async () => {
-    const scan = await request(app)
+    const scan = await agent
       .post("/api/v1/emails/scan")
       .field("caseId", "CASE-SEARCH-99")
       .attach(
@@ -239,48 +240,48 @@ describe("Batch 5 email-centric API", { concurrency: false }, () => {
       );
     const emailId = scan.body.emailId as string;
 
-    const bySender = await request(app).get("/api/v1/emails?search=paypal");
+    const bySender = await agent.get("/api/v1/emails?search=paypal");
     assert.ok(bySender.body.items.some((r: { emailId: string }) => r.emailId === emailId));
 
-    const byDomain = await request(app).get("/api/v1/emails?search=paypal-alerts.example.com");
+    const byDomain = await agent.get("/api/v1/emails?search=paypal-alerts.example.com");
     assert.ok(byDomain.body.items.some((r: { emailId: string }) => r.emailId === emailId));
 
-    const bySubject = await request(app).get("/api/v1/emails?search=Invoice");
+    const bySubject = await agent.get("/api/v1/emails?search=Invoice");
     assert.ok(bySubject.body.items.some((r: { emailId: string }) => r.emailId === emailId));
 
-    const byRecipient = await request(app).get("/api/v1/emails?search=finance@corp.example");
+    const byRecipient = await agent.get("/api/v1/emails?search=finance@corp.example");
     assert.ok(byRecipient.body.items.some((r: { emailId: string }) => r.emailId === emailId));
 
-    const byId = await request(app).get(`/api/v1/emails?search=${encodeURIComponent(emailId)}`);
+    const byId = await agent.get(`/api/v1/emails?search=${encodeURIComponent(emailId)}`);
     assert.ok(byId.body.items.some((r: { emailId: string }) => r.emailId === emailId));
 
-    const byCase = await request(app).get("/api/v1/emails?search=CASE-SEARCH-99");
+    const byCase = await agent.get("/api/v1/emails?search=CASE-SEARCH-99");
     assert.ok(byCase.body.items.some((r: { emailId: string }) => r.emailId === emailId));
   });
 
   it("status, classification, caseId, and no-case filters", async () => {
-    const withCase = await request(app)
+    const withCase = await agent
       .post("/api/v1/emails/scan")
       .field("caseId", "CASE-004")
       .attach("file", phishingEml(), "phish-filter.eml");
-    const noCase = await request(app)
+    const noCase = await agent
       .post("/api/v1/emails/scan")
       .attach("file", cleanEml(), "clean-filter.eml");
 
     const phishId = withCase.body.emailId as string;
     const cleanId = noCase.body.emailId as string;
 
-    const detailPhish = await request(app).get(`/api/v1/emails/${phishId}`);
-    const detailClean = await request(app).get(`/api/v1/emails/${cleanId}`);
+    const detailPhish = await agent.get(`/api/v1/emails/${phishId}`);
+    const detailClean = await agent.get(`/api/v1/emails/${cleanId}`);
     const phishStatus = detailPhish.body.risk.level as string;
     const phishClass = detailPhish.body.risk.classification as string;
     const cleanStatus = detailClean.body.risk.level as string;
 
-    const byStatus = await request(app).get(`/api/v1/emails?status=${phishStatus}`);
+    const byStatus = await agent.get(`/api/v1/emails?status=${phishStatus}`);
     assert.ok(byStatus.body.items.every((r: { status: string }) => r.status === phishStatus));
     assert.ok(byStatus.body.items.some((r: { emailId: string }) => r.emailId === phishId));
 
-    const byClass = await request(app).get(
+    const byClass = await agent.get(
       `/api/v1/emails?classification=${encodeURIComponent(phishClass)}`
     );
     assert.ok(
@@ -290,20 +291,20 @@ describe("Batch 5 email-centric API", { concurrency: false }, () => {
     );
     assert.ok(byClass.body.items.some((r: { emailId: string }) => r.emailId === phishId));
 
-    const byCase = await request(app).get("/api/v1/emails?caseId=CASE-004");
+    const byCase = await agent.get("/api/v1/emails?caseId=CASE-004");
     assert.ok(byCase.body.items.every((r: { caseId: string | null }) => r.caseId === "CASE-004"));
     assert.ok(byCase.body.items.some((r: { emailId: string }) => r.emailId === phishId));
     assert.ok(!byCase.body.items.some((r: { emailId: string }) => r.emailId === cleanId));
 
-    const uncased = await request(app).get("/api/v1/emails?caseId=none");
+    const uncased = await agent.get("/api/v1/emails?caseId=none");
     assert.ok(uncased.body.items.every((r: { caseId: string | null }) => r.caseId == null));
     assert.ok(uncased.body.items.some((r: { emailId: string }) => r.emailId === cleanId));
     assert.ok(!uncased.body.items.some((r: { emailId: string }) => r.emailId === phishId));
 
-    const uncasedAlt = await request(app).get("/api/v1/emails?hasCase=false");
+    const uncasedAlt = await agent.get("/api/v1/emails?hasCase=false");
     assert.ok(uncasedAlt.body.items.every((r: { caseId: string | null }) => r.caseId == null));
 
-    const stillThere = await request(app).get(`/api/v1/emails/${cleanId}`);
+    const stillThere = await agent.get(`/api/v1/emails/${cleanId}`);
     assert.equal(stillThere.status, 200);
     assert.equal(stillThere.body.caseId, null);
 
@@ -311,20 +312,20 @@ describe("Batch 5 email-centric API", { concurrency: false }, () => {
   });
 
   it("sorting by threatScore and date is deterministic", async () => {
-    const byScore = await request(app).get("/api/v1/emails?sort=threatScore");
+    const byScore = await agent.get("/api/v1/emails?sort=threatScore");
     assert.equal(byScore.status, 200);
     const scores = byScore.body.items.map((r: { threatScore: number | null }) => r.threatScore ?? -1);
     for (let i = 1; i < scores.length; i++) {
       assert.ok(scores[i - 1] >= scores[i]);
     }
     const scoreIds = byScore.body.items.map((r: { emailId: string }) => r.emailId);
-    const byScoreAgain = await request(app).get("/api/v1/emails?sort=threatScore");
+    const byScoreAgain = await agent.get("/api/v1/emails?sort=threatScore");
     assert.deepEqual(
       byScoreAgain.body.items.map((r: { emailId: string }) => r.emailId),
       scoreIds
     );
 
-    const byDate = await request(app).get("/api/v1/emails?sort=date");
+    const byDate = await agent.get("/api/v1/emails?sort=date");
     assert.equal(byDate.status, 200);
     const dates = byDate.body.items.map((r: { date: string; createdAt: string }) => r.date ?? r.createdAt);
     for (let i = 1; i < dates.length; i++) {
@@ -333,19 +334,19 @@ describe("Batch 5 email-centric API", { concurrency: false }, () => {
   });
 
   it("invalid pagination and filters return structured errors without paths", async () => {
-    const pag = await request(app).get("/api/v1/emails?limit=-1");
+    const pag = await agent.get("/api/v1/emails?limit=-1");
     assert.equal(pag.status, 400);
     assert.equal(pag.body.error.code, "INVALID_PAGINATION");
 
-    const pag2 = await request(app).get("/api/v1/emails?offset=nope");
+    const pag2 = await agent.get("/api/v1/emails?offset=nope");
     assert.equal(pag2.status, 400);
     assert.equal(pag2.body.error.code, "INVALID_PAGINATION");
 
-    const filt = await request(app).get("/api/v1/emails?status=banana");
+    const filt = await agent.get("/api/v1/emails?status=banana");
     assert.equal(filt.status, 400);
     assert.equal(filt.body.error.code, "INVALID_FILTER");
 
-    const sort = await request(app).get("/api/v1/emails?sort=sender");
+    const sort = await agent.get("/api/v1/emails?sort=sender");
     assert.equal(sort.status, 400);
     assert.equal(sort.body.error.code, "INVALID_FILTER");
 
@@ -355,8 +356,8 @@ describe("Batch 5 email-centric API", { concurrency: false }, () => {
   });
 
   it("GET /emails/:emailId/report returns a structured report now that Batch 6 has run", async () => {
-    const scan = await request(app).post("/api/v1/emails/scan").attach("file", eml({}), "report.eml");
-    const res = await request(app).get(`/api/v1/emails/${scan.body.emailId}/report`);
+    const scan = await agent.post("/api/v1/emails/scan").attach("file", eml({}), "report.eml");
+    const res = await agent.get(`/api/v1/emails/${scan.body.emailId}/report`);
     assert.equal(res.status, 200);
     assert.equal(res.body.emailId, scan.body.emailId);
     assert.ok(res.body.caseInformation);

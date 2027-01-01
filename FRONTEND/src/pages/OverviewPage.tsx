@@ -19,6 +19,8 @@ import { useActiveCase } from '@/context/ActiveCaseContext';
 import { cn } from '@/lib/utils';
 import { getEmails } from '@/api/api';
 import { mapApiEmailToUiEmail } from '@/api/emailMapper';
+import { scoreText, verdictView } from '@/lib/verdict';
+import { formatEmailDate, emailDateValue } from '@/lib/dates';
 
 type FilterKey = 'all' | 'safe' | 'suspicious' | 'malicious' | 'inconclusive';
 type SortKey = 'score-desc' | 'score-asc' | 'date-desc' | 'date-asc';
@@ -40,7 +42,7 @@ const statusConfig: Record<EmailStatus, { label: string; dot: string; text: stri
 
 export function OverviewPage() {
   const navigate = useNavigate();
-  const { setLastViewed } = useActiveCase();
+  const { setLastViewed, availableEmails } = useActiveCase();
   const [filter, setFilter] = useState<FilterKey>('all');
   const [query, setQuery] = useState('');
   const [sortKey, setSortKey] = useState<SortKey>('score-desc');
@@ -52,7 +54,9 @@ const [totalEmails, setTotalEmails] = useState(0);
 const [isLoading, setIsLoading] = useState(true);
 const [error, setError] = useState<string | null>(null);
 
-// --- FETCH DATA ON LOAD ---
+// --- FETCH DATA ON LOAD, AND AGAIN WHENEVER THE SHARED POLL SEES A CHANGE ---
+// availableEmails keeps its identity when the backend data is unchanged, so
+// this does not refetch on every poll tick.
 useEffect(() => {
   getEmails({ limit: 200, sort: 'date' })
     .then((response) => {
@@ -64,7 +68,7 @@ useEffect(() => {
       setError(err instanceof Error ? err.message : 'Failed to load emails')
     )
     .finally(() => setIsLoading(false));
-}, []);
+}, [availableEmails]);
 // --- CALCULATE STATS FROM REAL DATA ---
 const stats = useMemo(() => ({
   total: totalEmails,
@@ -102,8 +106,8 @@ const stats = useMemo(() => ({
       switch (sortKey) {
         case 'score-desc': return b.threatScore - a.threatScore;
         case 'score-asc': return a.threatScore - b.threatScore;
-        case 'date-desc': return b.date.localeCompare(a.date);
-        case 'date-asc': return a.date.localeCompare(b.date);
+        case 'date-desc': return emailDateValue(b.date) - emailDateValue(a.date);
+        case 'date-asc': return emailDateValue(a.date) - emailDateValue(b.date);
       }
     });
 
@@ -157,7 +161,7 @@ const stats = useMemo(() => ({
         <MetricCard icon={Inbox} label="Total Scanned" value={stats.total} />
         <MetricCard icon={ShieldCheck} label="Clean / Safe" value={stats.safe} variant="success" />
         <MetricCard icon={ShieldAlert} label="Suspicious" value={stats.suspicious} variant="warning" />
-        <MetricCard icon={ShieldX} label="Critical Threats" value={stats.malicious} variant="danger" />
+        <MetricCard icon={ShieldX} label="Malicious" value={stats.malicious} variant="danger" />
       </div>
 
       <div className="flex items-center gap-2 mb-3">
@@ -320,11 +324,7 @@ function EmailRow({
   onDoubleClick?: () => void;
 }) {
   const config = statusConfig[email.status];
-  const scoreColor =
-    email.threatScore >= 80 ? 'text-accent-500' :
-    email.threatScore >= 60 ? 'text-amber-400' :
-    email.threatScore >= 35 ? 'text-ink-400' :
-    'text-emerald-400';
+  const scoreColor = verdictView(email.status).textClass;
 
   const rowAccent = isSelected
     ? 'border-l-2 border-l-accent-500'
@@ -365,13 +365,13 @@ function EmailRow({
         <span className="mono text-[11px] text-ink-500">{email.recipient}</span>
       </td>
       <td>
-        <span className={cn('text-lg font-bold tabular-nums', scoreColor)}>{email.threatScore}</span>
+        <span className={cn('text-lg font-bold tabular-nums', scoreColor)}>{scoreText(email.status, email.threatScore)}</span>
       </td>
       <td>
         <Badge variant={config.badgeVariant}>{email.classification}</Badge>
       </td>
       <td>
-        <span className="mono text-[11px] text-ink-500 whitespace-nowrap">{email.date}</span>
+        <span className="mono text-[11px] text-ink-500 whitespace-nowrap">{formatEmailDate(email.date)}</span>
       </td>
       <td className="pr-5 text-right">
         <div className="flex items-center justify-end gap-1.5">

@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import fs from "fs";
 import os from "os";
 import path from "path";
-import request from "supertest";
 import { createApp } from "../src/app";
+import { createAuthedAgent } from "./helpers/auth";
 import { resetMlModelCache } from "../src/analyzers/mlClassifier";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "sih-report-"));
@@ -15,6 +15,7 @@ delete process.env.LLM_API_KEY;
 delete process.env.GEOIP_API_URL;
 resetMlModelCache();
 const app = createApp();
+const agent = createAuthedAgent(app);
 
 function eml(fields: { from: string; to: string; subject: string; body: string }): Buffer {
   return Buffer.from(
@@ -31,7 +32,7 @@ function eml(fields: { from: string; to: string; subject: string; body: string }
 }
 
 async function scan(fields: { from: string; to: string; subject: string; body: string }, filename: string, caseId?: string) {
-  const req = request(app).post("/api/v1/emails/scan").attach("file", eml(fields), filename);
+  const req = agent.post("/api/v1/emails/scan").attach("file", eml(fields), filename);
   const res = caseId ? await req.field("caseId", caseId) : await req;
   assert.equal(res.status, 201);
   return res.body.emailId as string;
@@ -39,7 +40,7 @@ async function scan(fields: { from: string; to: string; subject: string; body: s
 
 describe("GET /emails/:emailId/report", { concurrency: false }, () => {
   it("returns 404 EMAIL_NOT_FOUND (preserving the existing error format) for a nonexistent emailId", async () => {
-    const res = await request(app).get("/api/v1/emails/EMAIL-DOES-NOT-EXIST/report");
+    const res = await agent.get("/api/v1/emails/EMAIL-DOES-NOT-EXIST/report");
     assert.equal(res.status, 404);
     assert.equal(res.body.error.code, "EMAIL_NOT_FOUND");
     assert.ok(res.body.error.message);
@@ -57,7 +58,7 @@ describe("GET /emails/:emailId/report", { concurrency: false }, () => {
       "CASE-42"
     );
 
-    const res = await request(app).get(`/api/v1/emails/${id}/report`);
+    const res = await agent.get(`/api/v1/emails/${id}/report`);
     assert.equal(res.status, 200);
     assert.equal(res.body.emailId, id);
     assert.equal(res.body.caseInformation.caseId, "CASE-42");
@@ -100,7 +101,7 @@ describe("GET /emails/:emailId/report", { concurrency: false }, () => {
       "r2.eml"
     );
 
-    const res = await request(app).get(`/api/v1/emails/${idA}/report`);
+    const res = await agent.get(`/api/v1/emails/${idA}/report`);
     assert.equal(res.status, 200);
     assert.equal(res.body.relatedCampaign.available, true);
     assert.ok(res.body.relatedCampaign.relatedEmailIds.length > 0);
@@ -117,7 +118,7 @@ describe("GET /emails/:emailId/report", { concurrency: false }, () => {
       "no-case.eml"
     );
 
-    const res = await request(app).get(`/api/v1/emails/${id}/report`);
+    const res = await agent.get(`/api/v1/emails/${id}/report`);
     assert.equal(res.status, 200);
     assert.equal(res.body.caseInformation.caseId, null);
   });
@@ -132,7 +133,7 @@ describe("GET /emails/:emailId/report", { concurrency: false }, () => {
       },
       "plain.eml"
     );
-    const res = await request(app).get(`/api/v1/emails/${id}/report`);
+    const res = await agent.get(`/api/v1/emails/${id}/report`);
     assert.equal(res.status, 200);
     assert.match(res.headers["content-type"] ?? "", /json/);
   });

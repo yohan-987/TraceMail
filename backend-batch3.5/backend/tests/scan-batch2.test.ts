@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import path from "path";
 import request from "supertest";
 import { createApp } from "../src/app";
+import { createAuthedAgent } from "./helpers/auth";
 import { resetMlModelCache } from "../src/analyzers/mlClassifier";
 
 process.env.DNS_INTEL_ENABLED = "0";
@@ -12,6 +13,7 @@ delete process.env.GEOIP_API_URL;
 resetMlModelCache();
 
 const app = createApp();
+const agent = createAuthedAgent(app);
 
 test("scan endpoint returns complete header/authentication evidence for a realistic impersonation email", async () => {
   const eml = Buffer.from(
@@ -30,11 +32,11 @@ test("scan endpoint returns complete header/authentication evidence for a realis
     "utf-8"
   );
 
-  const scanRes = await request(app).post("/api/v1/emails/scan").attach("file", eml, "urgent.eml");
+  const scanRes = await agent.post("/api/v1/emails/scan").attach("file", eml, "urgent.eml");
   assert.equal(scanRes.status, 201);
   const emailId = scanRes.body.emailId;
 
-  const getRes = await request(app).get(`/api/v1/emails/${emailId}`);
+  const getRes = await agent.get(`/api/v1/emails/${emailId}`);
   assert.equal(getRes.status, 200);
 
   const { headerAnalysis, authentication } = getRes.body;
@@ -84,10 +86,10 @@ test("scan endpoint returns VERIFIED status for a clean, consistent legitimate e
     "utf-8"
   );
 
-  const scanRes = await request(app).post("/api/v1/emails/scan").attach("file", eml, "newsletter.eml");
+  const scanRes = await agent.post("/api/v1/emails/scan").attach("file", eml, "newsletter.eml");
   const emailId = scanRes.body.emailId;
 
-  const getRes = await request(app).get(`/api/v1/emails/${emailId}`);
+  const getRes = await agent.get(`/api/v1/emails/${emailId}`);
   assert.equal(getRes.body.headerAnalysis.anomalies.length, 0);
   assert.equal(getRes.body.headerAnalysis.status, "VERIFIED");
   assert.equal(getRes.body.authentication.spf.result, "pass");

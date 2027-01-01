@@ -28,14 +28,24 @@ import {
 import { ProvenanceTag } from '@/components/ProvenanceTag';
 import { cn } from '@/lib/utils';
 import { getEmail as fetchEmailDetails } from '@/api/api';
+import { mapApiEmailToUiEmail } from '@/api/emailMapper';
+import { classificationBadge, normalizeAuthResult, scoreText, verdictView } from '@/lib/verdict';
+import { DetailLoadError } from '@/components/DetailLoadError';
+import { useRouteEmailId } from '@/lib/useRouteEmailId';
+import { splitAnomalies, isDisplayNameAnomaly } from '@/lib/anomalies';
+import { formatEmailDate } from '@/lib/dates';
 
 // --- TYPES ---
 interface BackendEmailDetail {
   emailId: string;
   caseId: string | null;
-  score: number;
-  level: string;
-  classification: string;
+  // The backend nests the verdict under `risk` (there is no top-level
+  // score/level/classification). Null score = no reliable score.
+  risk?: {
+    score?: number | null;
+    level?: string | null;
+    classification?: string | null;
+  } | null;
   evidence?: {
     sha256?: string;
     createdAt?: string;
@@ -45,12 +55,13 @@ interface BackendEmailDetail {
     subject?: string;
     from?: Array<{ email?: string; displayName?: string; localPart?: string; domain?: string }>;
     to?: Array<{ email?: string }>;
+    replyTo?: Array<{ email?: string }>;
     date?: string;
     headers?: { raw?: Array<{ name: string; value: string }>; normalized?: Record<string, string> };
-    attachments?: Array<{ filename?: string; contentType?: string; mimeType?: string; size?: number; sha256?: string; hash?: string }>;
+    attachments?: Array<{ filename?: string; mimeType?: string; sizeBytes?: number; sha256?: string }>;
   };
   headerAnalysis?: {
-    anomalies?: Array<{ message: string }>;
+    anomalies?: Array<{ type?: string; message: string }>;
     receivedChain?: Array<{ hop: number; fromHostname?: string; fromIp?: string; fromIpClassification?: string; byHostname?: string; timestampIso?: string; timestampRaw?: string; rawHeader?: string }>;
     // Frontend F3 — Backend Batch 3 (earliest reliable sending node) has
     // not merged yet. These field names and this nesting under
@@ -95,6 +106,8 @@ export interface MappedForensicEmail {
   caseId: string;
   subject: string;
   sender: string;
+  // Parsed Reply-To address; null when the email has none.
+  replyTo: string | null;
   senderName: string;
   senderDomain: string;
   recipient: string;
@@ -111,6 +124,10 @@ export interface MappedForensicEmail {
   authenticationSummary: string;
   whyFlagged: string[];
   senderAnomalies: string[];
+  identityAnomalies: string[];
+  technicalAnomalies: string[];
+  displayNameAnomaly: string | null;
+  headerAnalysisAvailable: boolean;
   headers: Array<{ name: string; value: string }> | Record<string, string>;
   receivedChain: Array<any>;
   // Frontend F3 — null/empty until Backend Batch 3 lands (see the
@@ -119,7 +136,8 @@ export interface MappedForensicEmail {
   earliestReliableOrigin: string | null;
   originBasis: string | null;
   routingAnomalies: string[];
-  attachments: Array<any>;
+  // null = the parsed email was missing, which is not the same as "no attachments".
+  attachments: Array<any> | null;
   evidenceSha256: string;
   // Prompt 5 — forensic-safe forwarded-email model.
   isForwarded: boolean;
@@ -141,14 +159,6 @@ const tabs = [
   { key: 'attachments', label: 'Attachments', icon: Paperclip },
   { key: 'flagged', label: 'Why Flagged', icon: Flag },
 ];
-
-function normalizeEmailStatus(value: unknown): 'safe' | 'suspicious' | 'malicious' | 'inconclusive' {
-  const status = String(value ?? '').toLowerCase();
-  if (status === 'malicious' || status === 'critical' || status === 'high') return 'malicious';
-  if (status === 'suspicious' || status === 'moderate') return 'suspicious';
-  if (status === 'inconclusive') return 'inconclusive';
-  return 'safe';
-}
 
 function getHeaderValue(headers: any, key: string): string {
   if (Array.isArray(headers)) {
@@ -192,31 +202,40 @@ function mapDetailedApiToScannedEmail(apiData: BackendEmailDetail): MappedForens
     rawHeader: hop.rawHeader
   }));
 
+  // Score, level, classification and the 4-state status come from the
+  // shared mapper so every page derives the verdict the same way.
+  const verdictBase = mapApiEmailToUiEmail(apiData as unknown as Parameters<typeof mapApiEmailToUiEmail>[0]);
+
   return {
     id: apiData.emailId || '',
     caseId: apiData.caseId ?? '',
     
     subject: apiData.parsedEmail?.subject || 'No Subject',
     sender: fromObj.email || 'Unknown Sender',
+    replyTo: apiData.parsedEmail?.replyTo?.[0]?.email || null,
     senderName: fromObj.displayName || fromObj.localPart || 'Unknown',
     senderDomain: fromObj.domain || 'Unknown',
     recipient: toObj.email || '',
     date: apiData.parsedEmail?.date || apiData.evidence?.createdAt || '',
     size: apiData.evidence?.fileSizeBytes ? `${apiData.evidence.fileSizeBytes} B` : 'Unknown',
     
-    threatScore: apiData.score ?? 0,
-    status: normalizeEmailStatus(apiData.level),
-    classification: apiData.classification || 'Unknown',
-    riskLevel: (apiData.level || 'UNKNOWN').toUpperCase(),
+    threatScore: verdictBase.threatScore,
+    status: verdictBase.status,
+    classification: verdictBase.classification,
+    riskLevel: String(verdictBase.riskLevel).toUpperCase(),
     threatSummary: '',
     
-    spf: (apiData.authentication?.spf?.result || 'none').toLowerCase(),
-    dkim: (apiData.authentication?.dkim?.result || 'none').toLowerCase(),
-    dmarc: (apiData.authentication?.dmarc?.result || 'none').toLowerCase(),
+    spf: normalizeAuthResult(apiData.authentication?.spf?.result),
+    dkim: normalizeAuthResult(apiData.authentication?.dkim?.result),
+    dmarc: normalizeAuthResult(apiData.authentication?.dmarc?.result),
     authenticationSummary: `SPF: ${apiData.authentication?.spf?.result || 'none'}, DKIM: ${apiData.authentication?.dkim?.result || 'none'}, DMARC: ${apiData.authentication?.dmarc?.result || 'none'}`,
     
     whyFlagged: apiData.explanations?.map((e) => e.message) || [],
     senderAnomalies: apiData.headerAnalysis?.anomalies?.map((a) => a.message) || [],
+    identityAnomalies: splitAnomalies(apiData.headerAnalysis?.anomalies ?? []).identity.map((a) => a.message),
+    technicalAnomalies: splitAnomalies(apiData.headerAnalysis?.anomalies ?? []).technical.map((a) => a.message),
+    displayNameAnomaly: apiData.headerAnalysis?.anomalies?.find(isDisplayNameAnomaly)?.message ?? null,
+    headerAnalysisAvailable: apiData.headerAnalysis?.anomalies !== undefined,
     
     headers: apiData.parsedEmail?.headers?.raw || apiData.parsedEmail?.headers?.normalized || {},
     receivedChain: mappedChain,
@@ -224,7 +243,7 @@ function mapDetailedApiToScannedEmail(apiData: BackendEmailDetail): MappedForens
     earliestReliableOrigin: apiData.headerAnalysis?.earliestOrigin?.earliestReliableOrigin ?? null,
     originBasis: apiData.headerAnalysis?.earliestOrigin?.basis ?? null,
     routingAnomalies: apiData.headerAnalysis?.earliestOrigin?.routingAnomalies ?? [],
-    attachments: apiData.parsedEmail?.attachments || [],
+    attachments: apiData.parsedEmail ? apiData.parsedEmail.attachments ?? [] : null,
     evidenceSha256: apiData.evidence?.sha256 || 'N/A',
 
     // Prompt 5: never assume the outer From is the original author when
@@ -255,14 +274,18 @@ export function ForensicsPage() {
   const [forensicsSelectedEmailId, setForensicsSelectedEmailId] = useState<string | null>(
     (location.state as { emailId?: string } | null)?.emailId ?? null
   );
+  useRouteEmailId(setForensicsSelectedEmailId);
   const [activeTab, setActiveTab] = useState<string>('headers');
 
   const [activeEmail, setActiveEmail] = useState<MappedForensicEmail | null>(null);
   const [isLoadingDetails, setIsLoadingDetails] = useState(false);
   const [detailsError, setDetailsError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     if (!forensicsSelectedEmailId) {
+      setIsLoadingDetails(false);
+      setDetailsError(null);
       setActiveEmail(null);
       return;
     }
@@ -285,7 +308,7 @@ export function ForensicsPage() {
     return () => {
       cancelled = true;
     };
-  }, [forensicsSelectedEmailId]);
+  }, [forensicsSelectedEmailId, reloadKey]);
 
   const handleInvestigate = (email: any) => {
     setForensicsSelectedEmailId(email.id);
@@ -297,7 +320,7 @@ export function ForensicsPage() {
       breadcrumb="Email Forensics"
       title="Email Forensics"
       subtitle={activeEmail ? `${activeEmail.id} · ${activeEmail.sender}` : undefined}
-      actions={activeEmail ? <Badge variant={activeEmail.threatScore >= 60 ? 'danger' : 'neutral'}>{activeEmail.classification}</Badge> : undefined}
+      actions={activeEmail ? <Badge variant={classificationBadge(activeEmail.status)}>{activeEmail.classification}</Badge> : undefined}
       hideCaseSelector={!activeEmail}
       selectedEmail={activeEmail as any}
       availableEmails={availableEmails}
@@ -310,9 +333,11 @@ export function ForensicsPage() {
           Fetching forensic details...
         </div>
       ) : detailsError ? (
-        <div className="flex items-center justify-center h-[500px] w-full text-accent-500 font-mono text-sm">
-          Error: {detailsError}
-        </div>
+        <DetailLoadError
+          message={detailsError}
+          onRetry={() => setReloadKey((k) => k + 1)}
+          onBack={() => setForensicsSelectedEmailId(null)}
+        />
       ) : !activeEmail ? (
         <InvestigationWorkspace onInvestigate={handleInvestigate} renderPreview={renderForensicsPreview as any} />
       ) : (
@@ -399,8 +424,14 @@ function HeadersView({ headers }: { headers: any }) {
   );
 }
 
+// Compare bare addresses, case-insensitively; the raw header may carry a
+// display name ("Name <a@b>") that is not a real difference.
+function replyToDiffers(email: MappedForensicEmail): boolean {
+  return email.replyTo !== null && email.replyTo.toLowerCase() !== email.sender.toLowerCase();
+}
+
 function SenderView({ email }: { email: MappedForensicEmail }) {
-  const replyTo = getHeaderValue(email.headers, 'Reply-To');
+  const replyToMismatch = replyToDiffers(email);
   const returnPath = getHeaderValue(email.headers, 'Return-Path');
   const xMailer = getHeaderValue(email.headers, 'X-Mailer');
   const messageId = getHeaderValue(email.headers, 'Message-ID');
@@ -437,9 +468,9 @@ function SenderView({ email }: { email: MappedForensicEmail }) {
               <Divider />
             </>
           ) : null}
-          <Field label="Display Name" value={email.senderName} danger={email.senderAnomalies.length > 0} note={email.senderAnomalies[0]} />
-          <Field label="From Address" value={email.sender} mono danger={email.senderAnomalies.length > 0} />
-          <Field label="Reply-To" value={replyTo} mono danger={replyTo !== 'N/A' && replyTo !== email.sender} note={replyTo !== email.sender ? 'Differs from From address' : undefined} />
+          <Field label="Display Name" value={email.senderName} danger={email.displayNameAnomaly !== null} note={email.displayNameAnomaly ?? undefined} />
+          <Field label="From Address" value={email.sender} mono danger={email.identityAnomalies.length > 0} />
+          <Field label="Reply-To" value={email.replyTo ?? 'Not set'} mono danger={replyToMismatch} note={replyToMismatch ? 'Differs from From address' : undefined} />
           <Field label="Return-Path" value={returnPath} mono />
           <Field label="X-Mailer" value={xMailer} mono note={xMailer.includes('PHPMailer') || xMailer.includes('RoundCube') ? 'Commonly used in phishing kits' : undefined} danger={xMailer.includes('PHPMailer')} />
         </div>
@@ -449,9 +480,11 @@ function SenderView({ email }: { email: MappedForensicEmail }) {
           <AlertCircle className="w-3.5 h-3.5 text-accent-500" />
           <SectionLabel>Identity Anomalies</SectionLabel>
         </div>
-        {email.senderAnomalies.length > 0 ? (
+        {!email.headerAnalysisAvailable ? (
+          <div className="text-[12px] text-ink-500">Header analysis unavailable</div>
+        ) : email.identityAnomalies.length > 0 ? (
           <div className="space-y-3">
-            {email.senderAnomalies.map((anomaly: string, i: number) => (
+            {email.identityAnomalies.map((anomaly: string, i: number) => (
               <Anomaly key={i} text={anomaly} />
             ))}
           </div>
@@ -459,6 +492,16 @@ function SenderView({ email }: { email: MappedForensicEmail }) {
           <div className="flex items-center gap-2 text-[12px] text-emerald-400">
             <CheckCircle className="w-3.5 h-3.5" />
             No sender identity anomalies detected
+          </div>
+        )}
+        {email.technicalAnomalies.length > 0 && (
+          <div className="mt-4 pt-4 border-t border-base-500/15">
+            <SectionLabel className="block mb-2.5">Authentication &amp; Header Anomalies</SectionLabel>
+            <div className="space-y-3">
+              {email.technicalAnomalies.map((anomaly: string, i: number) => (
+                <Anomaly key={i} text={anomaly} />
+              ))}
+            </div>
           </div>
         )}
       </Card>
@@ -470,12 +513,12 @@ function SenderView({ email }: { email: MappedForensicEmail }) {
         </div>
         <div className="grid grid-cols-4 gap-3">
           <Field label="Message-ID" value={messageId} mono />
-          <Field label="Date" value={email.date} mono />
+          <Field label="Date" value={formatEmailDate(email.date)} mono />
           <Field label="MIME Version" value={mimeVersion} mono />
           <Field label="Size" value={email.size} mono />
           <Field label="Content-Type" value={contentType} mono />
           <Field label="Subject" value={email.subject} />
-          <Field label="Threat Score" value={String(email.threatScore)} valueClassName={email.threatScore >= 60 ? 'text-accent-400' : 'text-emerald-400'} />
+          <Field label="Threat Score" value={scoreText(email.status, email.threatScore)} valueClassName={verdictView(email.status).textClass} />
           <Field label="Case ID" value={email.caseId || 'No Case Assigned'} mono />
         </div>
       </Card>
@@ -619,7 +662,7 @@ function ChainView({
 }
 
 function AttachmentsView({ email }: { email: MappedForensicEmail }) {
-  const attachments = email.attachments || [];
+  const attachments = email.attachments ?? [];
   return (
     <Card className="p-5">
       <div className="flex items-center justify-between mb-5">
@@ -640,14 +683,18 @@ function AttachmentsView({ email }: { email: MappedForensicEmail }) {
                 <div className="flex-1 min-w-0">
                   <div className="text-[13px] font-semibold text-ink-100 mono">{att.filename || `attachment-${i + 1}`}</div>
                   <div className="grid grid-cols-3 gap-3 mt-3">
-                    <ChainField label="MIME Type" value={att.contentType || att.mimeType || 'application/octet-stream'} mono />
-                    <ChainField label="Size" value={att.size ? `${att.size} B` : 'Unknown'} />
-                    <ChainField label="SHA-256" value={att.sha256 || att.hash || 'N/A'} mono />
+                    <ChainField label="MIME Type" value={att.mimeType || 'Unknown'} mono />
+                    <ChainField label="Size" value={typeof att.sizeBytes === 'number' ? `${att.sizeBytes.toLocaleString()} B` : 'Unknown'} />
+                    <ChainField label="SHA-256" value={att.sha256 || 'N/A'} mono />
                   </div>
                 </div>
               </div>
             </div>
           ))}
+        </div>
+      ) : email.attachments === null ? (
+        <div className="flex items-center gap-2 text-[12px] text-ink-400">
+          <Info className="w-3.5 h-3.5" /> Attachment data is unavailable for this email
         </div>
       ) : (
         <div className="flex items-center gap-2 text-[12px] text-emerald-400">
@@ -742,18 +789,16 @@ function ChainField({ label, value, mono }: { label: string; value: string; mono
 }
 
 function renderForensicsPreview(email: MappedForensicEmail, onInvestigate: () => void) {
-  const replyTo = getHeaderValue(email.headers, 'Reply-To');
   const returnPath = getHeaderValue(email.headers, 'Return-Path');
   const messageId = getHeaderValue(email.headers, 'Message-ID');
-  const replyToMismatch = !!replyTo && replyTo !== 'N/A' && replyTo !== email.sender;
+  const replyToMismatch = replyToDiffers(email);
   const attachmentCount = (email.attachments || []).length;
-  const isThreat = email.threatScore >= 60;
 
   return (
     <div className="flex flex-col h-full">
       <div className="flex items-center justify-between mb-4">
         <SectionLabel>Forensics Preview</SectionLabel>
-        <Badge variant={isThreat ? 'danger' : 'neutral'}>Score {email.threatScore}</Badge>
+        <Badge variant={verdictView(email.status).badge}>Score {scoreText(email.status, email.threatScore)}</Badge>
       </div>
 
       <div className="flex items-start gap-3 mb-4">
@@ -767,7 +812,7 @@ function renderForensicsPreview(email: MappedForensicEmail, onInvestigate: () =>
       <div className="grid grid-cols-1 gap-2.5 mb-4">
         <PreviewField
           label="Reply-To"
-          value={replyTo || 'N/A'}
+          value={email.replyTo ?? 'Not set'}
           mono
           valueClassName={replyToMismatch ? 'text-accent-400' : undefined}
         />

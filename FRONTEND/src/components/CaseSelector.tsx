@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { type ScannedEmail, type EmailStatus } from '@/types/email';
 import { cn } from '@/lib/utils';
+import { formatEmailDate } from '@/lib/dates';
 
 const statusIcon: Record<EmailStatus, typeof AlertTriangle> = {
   safe: CheckCircle,
@@ -109,7 +110,7 @@ export function CaseSelector({ className, selected, availableEmails, onSelect, o
               <span className="shrink-0 text-ink-600">·</span>
               <span className="mono shrink-0">{selected.caseId || selected.id}</span>
               <span className="shrink-0 text-ink-600">·</span>
-              <span className="shrink-0">{selected.date}</span>
+              <span className="shrink-0">{formatEmailDate(selected.date)}</span>
             </div>
           </div>
           <div className="flex items-center gap-3 shrink-0">

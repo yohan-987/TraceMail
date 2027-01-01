@@ -7,7 +7,7 @@ import {
   useEffect,
   type ReactNode,
 } from 'react';
-import { getAuthStatus, login as apiLogin, logout as apiLogout } from '@/api/api';
+import { getAuthStatus, login as apiLogin, logout as apiLogout, onUnauthorized } from '@/api/api';
 
 /**
  * Frontend F5 — session-cookie auth against Backend Batch 5
@@ -62,6 +62,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       cancelled = true;
     };
   }, []);
+
+  // Session expired or the backend restarted: drop to the login screen.
+  useEffect(
+    () =>
+      onUnauthorized(() => {
+        setAuthenticated(false);
+        setUsername(null);
+      }),
+    []
+  );
 
   const login = useCallback(async (user: string, password: string): Promise<boolean> => {
     try {

@@ -1,5 +1,6 @@
 import type { ApiEmailSummary, ApiEmailDetail } from './api';
 import type { ScannedEmail, EmailStatus } from '@/types/email';
+import { normalizeAuthResult } from '@/lib/verdict';
 
 // Accepts EITHER shape GET /api/v1/emails can return:
 //  - ApiEmailSummary: the flat lightweight list-row projection from
@@ -23,6 +24,70 @@ import type { ScannedEmail, EmailStatus } from '@/types/email';
 // shape). Both ApiEmailSummary and ApiEmailDetail fields are optional
 // here — a real caller only ever has ONE of the two shapes, never both.
 type ApiEmailAny = Partial<ApiEmailSummary> & Partial<ApiEmailDetail> & { emailId: string };
+
+// Extracted IOCs from the detail record, listed without a reputation
+// verdict: the extraction step knows the values exist, not that they are
+// bad, so they are 'unknown' rather than guessed clean or malicious.
+function mapIocs(iocs: ApiEmailDetail['iocs']): ScannedEmail['indicators'] {
+  if (!iocs) return [];
+  const groups: Array<[ScannedEmail['indicators'][number]['type'], string[] | undefined]> = [
+    ['IP', iocs.ips],
+    ['Domain', iocs.domains],
+    ['URL', iocs.urls],
+    ['Hash', iocs.hashes],
+    ['Email', iocs.emails],
+  ];
+  return groups.flatMap(([type, values]) =>
+    (values ?? []).map((value) => ({
+      id: `${type}:${value}`,
+      type,
+      value,
+      reputation: 'unknown' as const,
+      source: 'extraction',
+      firstSeen: '',
+      lastSeen: '',
+      tags: [],
+    }))
+  );
+}
+
+// Derives the 4-value UI status from the canonical classification; the
+// risk level is only a fallback for an unrecognised classification, and
+// a missing score or classification is 'inconclusive', never 'safe'.
+export function deriveEmailStatus(
+  rawScore: number | null,
+  classification: string,
+  riskLevel: string
+): EmailStatus {
+  const normalizedClassification = classification.toLowerCase();
+  const normalizedLevel = String(riskLevel).toLowerCase();
+
+  let uiStatus: EmailStatus;
+  if (rawScore === null || classification === 'Unknown') {
+    uiStatus = 'inconclusive';
+  } else if (normalizedClassification === 'legitimate') {
+    uiStatus = 'safe';
+  } else if (normalizedClassification === 'suspicious') {
+    uiStatus = 'suspicious';
+  } else if (
+    normalizedClassification === 'phishing' ||
+    normalizedClassification === 'impersonation' ||
+    normalizedClassification === 'financial_fraud' ||
+    normalizedClassification === 'suspicious_authentication'
+  ) {
+    uiStatus = 'malicious';
+  } else if (normalizedLevel === 'critical' || normalizedLevel === 'high' || normalizedLevel === 'moderate') {
+    // Unrecognized classification string (e.g. a future backend value
+    // this mapping hasn't been updated for yet) — fall back to the
+    // level band rather than silently defaulting to 'safe'.
+    uiStatus = 'suspicious';
+  } else if (normalizedLevel === 'low') {
+    uiStatus = 'safe';
+  } else {
+    uiStatus = 'inconclusive';
+  }
+  return uiStatus;
+}
 
 export function mapApiEmailToUiEmail(apiEmail: ApiEmailAny): ScannedEmail {
   const detailFrom = apiEmail.email?.from?.[0];
@@ -53,36 +118,7 @@ export function mapApiEmailToUiEmail(apiEmail: ApiEmailAny): ScannedEmail {
   // the primary signal — and a genuinely missing score/classification
   // (every risk category UNAVAILABLE) is 'inconclusive', not defaulted
   // to 'safe'.
-  const normalizedClassification = classification.toLowerCase();
-  const normalizedLevel = String(riskLevel).toLowerCase();
-
-  let uiStatus: EmailStatus;
-  if (rawScore === null || classification === 'Unknown') {
-    uiStatus = 'inconclusive';
-  } else if (normalizedClassification === 'legitimate') {
-    uiStatus = 'safe';
-  } else if (normalizedClassification === 'suspicious') {
-    uiStatus = 'suspicious';
-  } else if (
-    normalizedClassification === 'phishing' ||
-    normalizedClassification === 'impersonation' ||
-    normalizedClassification === 'financial_fraud' ||
-    normalizedClassification === 'suspicious_authentication'
-  ) {
-    uiStatus = 'malicious';
-  } else if (normalizedLevel === 'critical' || normalizedLevel === 'high' || normalizedLevel === 'moderate') {
-    // Unrecognized classification string (e.g. a future backend value
-    // this mapping hasn't been updated for yet) — fall back to the
-    // level band rather than silently defaulting to 'safe'.
-    uiStatus = 'suspicious';
-  } else if (normalizedLevel === 'low') {
-    uiStatus = 'safe';
-  } else {
-    uiStatus = 'inconclusive';
-  }
-
-  const authResult = (r?: string): 'pass' | 'fail' | 'none' =>
-    r === 'pass' || r === 'fail' ? r : 'none';
+  const uiStatus = deriveEmailStatus(rawScore, classification, riskLevel);
 
   return {
     id: apiEmail.emailId,
@@ -102,15 +138,15 @@ export function mapApiEmailToUiEmail(apiEmail: ApiEmailAny): ScannedEmail {
     // Only present when the full per-email detail was fetched — the
     // list summary doesn't carry authentication/explanations at all.
     threatSummary: apiEmail.aiAssessment?.summary || 'Data loaded from summary API.',
-    spf: authResult(apiEmail.authentication?.spf?.result),
-    dkim: authResult(apiEmail.authentication?.dkim?.result),
-    dmarc: authResult(apiEmail.authentication?.dmarc?.result),
+    spf: normalizeAuthResult(apiEmail.authentication?.spf?.result),
+    dkim: normalizeAuthResult(apiEmail.authentication?.dkim?.result),
+    dmarc: normalizeAuthResult(apiEmail.authentication?.dmarc?.result),
     authenticationSummary: '',
     whyFlagged: (apiEmail.explanations ?? []).map((e) => e.message),
     senderAnomalies: [],
     headers: {},
     receivedChain: [],
-    indicators: [],
+    indicators: mapIocs(apiEmail.iocs),
     infraNodes: [],
     infraEdges: [],
     geoData: [],
@@ -119,6 +155,8 @@ export function mapApiEmailToUiEmail(apiEmail: ApiEmailAny): ScannedEmail {
     // Batch 4/5C fields — only ever populated from the full detail
     // shape; left undefined (not defaulted) when unavailable, so the UI
     // can distinguish "not fetched" from "fetched, genuinely unavailable".
+    confidence: apiEmail.risk?.confidence,
+    evidenceCoverage: apiEmail.risk?.evidenceCoverage,
     mlProbability: apiEmail.mlAssessment?.probability,
     mlStatus: apiEmail.mlAssessment?.status,
     aiSummary: apiEmail.aiAssessment?.summary,

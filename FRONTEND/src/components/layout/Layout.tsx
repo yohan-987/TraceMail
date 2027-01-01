@@ -36,11 +36,13 @@ export function Layout() {
   }, [location.pathname]);
 
   return (
-    <div className="flex h-screen overflow-hidden bg-base-950 bg-grid-subtle bg-grid-sm">
+    // print:* — the screen layout pins the shell to the viewport and scrolls
+    // inside <main>; on paper that would print only the first screenful.
+    <div className="flex h-screen overflow-hidden bg-base-950 bg-grid-subtle bg-grid-sm print:block print:h-auto print:overflow-visible">
       <Sidebar />
-      <div className="flex-1 flex flex-col min-w-0 min-h-0">
+      <div className="flex-1 flex flex-col min-w-0 min-h-0 print:block">
         <Header />
-        <main id="app-main-scroll" ref={mainRef} className="flex-1 min-h-0 overflow-y-auto scrollbar-thin">
+        <main id="app-main-scroll" ref={mainRef} className="flex-1 min-h-0 overflow-y-auto scrollbar-thin print:overflow-visible print:h-auto">
           <Outlet />
         </main>
       </div>

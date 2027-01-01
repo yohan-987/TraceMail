@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import fs from "fs";
 import os from "os";
 import path from "path";
-import request from "supertest";
 import { createApp } from "../src/app";
+import { createAuthedAgent } from "./helpers/auth";
 import { resetMlModelCache } from "../src/analyzers/mlClassifier";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "sih-related-"));
@@ -15,6 +15,7 @@ delete process.env.LLM_API_KEY;
 delete process.env.GEOIP_API_URL;
 resetMlModelCache();
 const app = createApp();
+const agent = createAuthedAgent(app);
 
 function eml(fields: { from: string; to: string; subject: string; body: string }): Buffer {
   return Buffer.from(
@@ -31,14 +32,14 @@ function eml(fields: { from: string; to: string; subject: string; body: string }
 }
 
 async function scan(fields: { from: string; to: string; subject: string; body: string }, filename: string) {
-  const res = await request(app).post("/api/v1/emails/scan").attach("file", eml(fields), filename);
+  const res = await agent.post("/api/v1/emails/scan").attach("file", eml(fields), filename);
   assert.equal(res.status, 201);
   return res.body.emailId as string;
 }
 
 describe("GET /emails/:emailId/related", { concurrency: false }, () => {
   it("returns 404 EMAIL_NOT_FOUND for a nonexistent emailId", async () => {
-    const res = await request(app).get("/api/v1/emails/EMAIL-DOES-NOT-EXIST/related");
+    const res = await agent.get("/api/v1/emails/EMAIL-DOES-NOT-EXIST/related");
     assert.equal(res.status, 404);
     assert.equal(res.body.error.code, "EMAIL_NOT_FOUND");
   });
@@ -63,7 +64,7 @@ describe("GET /emails/:emailId/related", { concurrency: false }, () => {
       "b.eml"
     );
 
-    const res = await request(app).get(`/api/v1/emails/${idA}/related`);
+    const res = await agent.get(`/api/v1/emails/${idA}/related`);
     assert.equal(res.status, 200);
     assert.equal(res.body.emailId, idA);
     assert.ok(res.body.relatedEmailIds.includes(idB));
@@ -75,7 +76,7 @@ describe("GET /emails/:emailId/related", { concurrency: false }, () => {
     assert.ok(res.body.reasons.some((r: string) => r.includes("Likely Related Campaign")));
 
     // Symmetric: querying B should surface A too, with the same campaignId.
-    const resB = await request(app).get(`/api/v1/emails/${idB}/related`);
+    const resB = await agent.get(`/api/v1/emails/${idB}/related`);
     assert.ok(resB.body.relatedEmailIds.includes(idA));
     assert.equal(resB.body.campaignId, res.body.campaignId);
   });
@@ -91,7 +92,7 @@ describe("GET /emails/:emailId/related", { concurrency: false }, () => {
       "isolated.eml"
     );
 
-    const res = await request(app).get(`/api/v1/emails/${idIsolated}/related`);
+    const res = await agent.get(`/api/v1/emails/${idIsolated}/related`);
     assert.equal(res.status, 200);
     assert.deepEqual(res.body.relatedEmailIds, []);
     assert.equal(res.body.confidence, 0);
@@ -119,7 +120,7 @@ describe("GET /emails/:emailId/related", { concurrency: false }, () => {
       "d.eml"
     );
 
-    const res = await request(app).get(`/api/v1/emails/${idA}/related`);
+    const res = await agent.get(`/api/v1/emails/${idA}/related`);
     const joined = (res.body.reasons as string[]).join(" ").toLowerCase();
     assert.ok(!joined.includes("confirmed threat actor"));
   });

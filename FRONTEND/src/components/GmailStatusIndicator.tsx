@@ -10,6 +10,9 @@ const POLL_INTERVAL_MS = 60_000;
 // never whether the app can accept emails at all (upload always works).
 export function GmailStatusIndicator() {
   const [status, setStatus] = useState<ApiGmailStatus | null>(null);
+  // Consecutive failed status requests. One miss is a transient blip and
+  // keeps the last known state; two in a row means the state is stale.
+  const [failures, setFailures] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -17,11 +20,15 @@ export function GmailStatusIndicator() {
     async function check() {
       try {
         const result = await getGmailStatus();
-        if (!cancelled) setStatus(result);
+        if (!cancelled) {
+          setStatus(result);
+          setFailures(0);
+        }
       } catch {
-        // A failed status check is not itself evidence Gmail stopped
-        // working — leave whatever was last known showing rather than
-        // flashing to "not configured" on a transient network blip.
+        // A single failed check is not evidence Gmail stopped working, so
+        // the last known state stays for one miss; repeated misses are
+        // shown as "status unavailable" below.
+        if (!cancelled) setFailures((n) => n + 1);
       }
     }
 
@@ -32,6 +39,17 @@ export function GmailStatusIndicator() {
       clearInterval(interval);
     };
   }, []);
+
+  if (failures >= 2) {
+    return (
+      <span className="flex items-center gap-1.5" title="Could not reach the backend to check Gmail status">
+        <StatusDot status="warning" />
+        <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-ink-400">
+          Live Gmail: status unavailable
+        </span>
+      </span>
+    );
+  }
 
   if (!status || !status.configured) {
     return (
@@ -51,6 +69,9 @@ export function GmailStatusIndicator() {
   // from "connected," not the same visual, since nothing has actually
   // been confirmed working yet.
   const isConnected = status.lastPollAt !== null;
+  // The backend records lastPollAt on failed cycles too, with no message
+  // count. That is a failing poll, not a healthy connection.
+  const lastPollFailed = isConnected && status.lastPollMessageCount === null;
 
   const tooltip = isConnected
     ? `Last checked ${new Date(status.lastPollAt as string).toLocaleTimeString()}` +
@@ -61,9 +82,13 @@ export function GmailStatusIndicator() {
 
   return (
     <span className="flex items-center gap-1.5" title={tooltip}>
-      <StatusDot status={isConnected ? 'online' : 'warning'} />
+      <StatusDot status={isConnected && !lastPollFailed ? 'online' : 'warning'} />
       <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-ink-400">
-        {isConnected ? 'Live Gmail: connected' : 'Live Gmail: connecting'}
+        {lastPollFailed
+          ? 'Live Gmail: poll failing'
+          : isConnected
+          ? 'Live Gmail: connected'
+          : 'Live Gmail: connecting'}
       </span>
     </span>
   );

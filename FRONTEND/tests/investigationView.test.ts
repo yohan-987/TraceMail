@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import {
   archetypeLabel,
   asScore,
+  categoryStatusLabel,
   authTone,
   explainAi,
   explainArchetype,
@@ -341,4 +342,12 @@ test('no explanation builder ever emits undefined / NaN / null for degenerate in
     explainTechnicalEvidence({ spf: '', dkim: '', dmarc: '', ipCount: 0, domainCount: 0 }),
   ];
   for (const o of outputs) assert.doesNotMatch(allText(o), BAD_TOKENS);
+});
+
+test('categoryStatusLabel tells "nothing to check" apart from "no data"', () => {
+  assert.equal(categoryStatusLabel({ score: null, status: 'NOT_APPLICABLE' }), 'Not applicable');
+  assert.equal(categoryStatusLabel({ score: null, status: 'inconclusive' }), 'Inconclusive');
+  assert.equal(categoryStatusLabel({ score: null, status: 'ERROR' }), 'Error');
+  assert.equal(categoryStatusLabel({ score: null, status: 'UNAVAILABLE' }), 'Unavailable');
+  assert.equal(categoryStatusLabel(null), 'Unavailable');
 });

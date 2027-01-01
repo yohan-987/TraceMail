@@ -80,6 +80,27 @@ export interface ApiEmailDetail {
   recommendations?: ApiRecommendation[];
 }
 
+// A 401 on any data call means the session is gone (for example the backend
+// restarted; sessions are held in memory). Listeners such as AuthContext react
+// by signing the user out, instead of every page showing its own failure.
+// Login, logout and /auth/me are deliberately not routed through here.
+const unauthorizedListeners = new Set<() => void>();
+
+export function onUnauthorized(listener: () => void): () => void {
+  unauthorizedListeners.add(listener);
+  return () => {
+    unauthorizedListeners.delete(listener);
+  };
+}
+
+async function apiFetch(input: string, init?: RequestInit): Promise<Response> {
+  const response = await fetch(input, init);
+  if (response.status === 401) {
+    unauthorizedListeners.forEach((listener) => listener());
+  }
+  return response;
+}
+
 export interface ApiEmailListResponse {
   items: ApiEmailSummary[];
   pagination: {
@@ -119,7 +140,7 @@ export async function getEmails(
   const queryString = query.toString();
   const url = `/api/v1/emails${queryString ? `?${queryString}` : ""}`;
 
-  const response = await fetch(url, { credentials: "include" });
+  const response = await apiFetch(url, { credentials: "include" });
 
   if (!response.ok) {
     throw new Error(`Failed to load emails: ${response.status}`);
@@ -140,7 +161,7 @@ export async function getEmail(emailId: string) {
     );
   }
 
-  const response = await fetch(
+  const response = await apiFetch(
     `/api/v1/emails/${encodeURIComponent(emailId)}`,
     { credentials: "include" }
   );
@@ -283,7 +304,7 @@ export async function getRelatedEmails(emailId: string): Promise<ApiRelatedEmail
     );
   }
 
-  const response = await fetch(`/api/v1/emails/${encodeURIComponent(emailId)}/related`, {
+  const response = await apiFetch(`/api/v1/emails/${encodeURIComponent(emailId)}/related`, {
     credentials: "include",
   });
 
@@ -301,7 +322,7 @@ export async function getEmailReport(emailId: string): Promise<ApiForensicReport
     );
   }
 
-  const response = await fetch(`/api/v1/emails/${encodeURIComponent(emailId)}/report`, {
+  const response = await apiFetch(`/api/v1/emails/${encodeURIComponent(emailId)}/report`, {
     credentials: "include",
   });
 
@@ -316,7 +337,7 @@ export async function scanEmail(file: File) {
   const formData = new FormData();
   formData.append("file", file);
 
-  const response = await fetch("/api/v1/emails/scan", {
+  const response = await apiFetch("/api/v1/emails/scan", {
     method: "POST",
     body: formData,
     credentials: "include",
@@ -336,6 +357,20 @@ export async function scanEmail(file: File) {
 // configured, if the most recent poll cycle failed outright (see
 // gmailClient.ts's pollInbox catch path) — that's a distinct state from
 // "polled successfully, found 0 new messages" (which is 0, not null).
+// Unauthenticated liveness probe (GET /api/v1/health). Deliberately plain
+// fetch, not apiFetch: a failure here means "backend unreachable", and it
+// must never be mistaken for an expired session.
+export async function getBackendHealth(): Promise<boolean> {
+  try {
+    const response = await fetch("/api/v1/health", {
+      signal: AbortSignal.timeout(5000),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
 export interface ApiGmailStatus {
   configured: boolean;
   lastPollAt: string | null;
@@ -343,7 +378,7 @@ export interface ApiGmailStatus {
 }
 
 export async function getGmailStatus(): Promise<ApiGmailStatus> {
-  const response = await fetch("/api/v1/gmail/status", { credentials: "include" });
+  const response = await apiFetch("/api/v1/gmail/status", { credentials: "include" });
 
   if (!response.ok) {
     throw new Error(`Failed to load Gmail status: ${response.status}`);
@@ -402,7 +437,7 @@ export async function getEmailGraph(emailId: string): Promise<ApiInfrastructureG
     );
   }
 
-  const response = await fetch(`/api/v1/emails/${encodeURIComponent(emailId)}/graph`, {
+  const response = await apiFetch(`/api/v1/emails/${encodeURIComponent(emailId)}/graph`, {
     credentials: "include",
   });
 

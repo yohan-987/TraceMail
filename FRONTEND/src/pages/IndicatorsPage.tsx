@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useLocation } from 'react-router-dom';
+import { isSameOrSubdomain } from '@/lib/domainMatch';
 import { Flag, Search, Filter, Globe, Link2, Hash, Mail, Server, X, ShieldQuestion, AlertTriangle } from 'lucide-react';
 import { Card, SectionLabel, Badge, Divider } from '@/components/ui/Primitives';
 import { useActiveCase } from '@/context/ActiveCaseContext';
@@ -11,6 +12,8 @@ import {
 } from '@/components/InvestigationWorkspace';
 import { cn } from '@/lib/utils';
 import { getEmail as fetchEmailDetails } from '@/api/api';
+import { DetailLoadError } from '@/components/DetailLoadError';
+import { useRouteEmailId } from '@/lib/useRouteEmailId';
 
 const IOC_TYPES = ['IP', 'Domain', 'URL', 'Hash', 'Email'] as const;
 type IocType = (typeof IOC_TYPES)[number];
@@ -38,7 +41,6 @@ export interface ThreatIndicator {
   reputation: 'malicious' | 'suspicious' | 'clean' | 'unknown';
   source: string;
   firstSeen: string;
-  lastSeen: string;
   tags: string[];
 }
 
@@ -47,7 +49,7 @@ function statusLabel(rep: ThreatIndicator['reputation']): string {
     case 'malicious': return 'Malicious';
     case 'suspicious': return 'Suspicious';
     case 'clean': return 'Verified';
-    case 'unknown': return 'Unavailable';
+    case 'unknown': return 'Not assessed';
   }
 }
 
@@ -84,24 +86,24 @@ interface DetailField {
   variant?: 'warning';
 }
 
+// Reputation here only reflects what the backend actually found. Nothing in
+// the pipeline vouches for an indicator, so no indicator is ever "clean":
+// a successful GeoIP/WHOIS lookup says where or how old something is, not
+// that it is safe. Unflagged indicators stay 'unknown' (not assessed), and
+// there is no source for a confirmed 'malicious' verdict at this level.
 function reputationForIoc(type: IocType, value: string, apiData: any): ThreatIndicator['reputation'] {
-  if (type === 'IP') {
-    const intel = apiData?.infrastructure?.ipIntelligence?.find((g: any) => g.ip === value);
-    if (!intel || intel.status !== 'AVAILABLE') return 'unknown';
-    return 'clean';
-  }
-
   if (type === 'Domain') {
     const intel = apiData?.infrastructure?.domainIntelligence?.find((d: any) => d.domain === value);
-    if (!intel || intel.status !== 'AVAILABLE') return 'unknown';
-    if (intel.domainAgeDays !== null && intel.domainAgeDays < 60) return 'suspicious';
-    return 'clean';
+    const analysis = apiData?.domainAnalysis?.domains?.find((d: any) => d.domain === value);
+    const newlyRegistered =
+      intel?.status === 'AVAILABLE' && intel.domainAgeDays !== null && intel.domainAgeDays < 60;
+    if (newlyRegistered || analysis?.lookalikeOf || analysis?.isPunycode) return 'suspicious';
+    return 'unknown';
   }
 
   if (type === 'URL') {
     const urlEntry = apiData?.urlAnalysis?.urls?.find((u: any) => u.url === value);
-    if (!urlEntry) return 'unknown';
-    return urlEntry.riskNotes && urlEntry.riskNotes.length > 0 ? 'suspicious' : 'clean';
+    return urlEntry?.riskNotes && urlEntry.riskNotes.length > 0 ? 'suspicious' : 'unknown';
   }
 
   return 'unknown';
@@ -119,8 +121,8 @@ function mapDetailedApiToIndicators(apiData: any): ThreatIndicator[] {
         value,
                 reputation: reputationForIoc(type, value, apiData),
         source,
-        firstSeen: apiData.evidence?.createdAt || 'Unknown',
-        lastSeen: apiData.evidence?.createdAt || 'Unknown',
+        // Only this email's scan is known; there is no cross-email history here.
+        firstSeen: apiData.createdAt || 'Unknown',
         tags: []
       });
     });
@@ -181,13 +183,21 @@ function getIocDetailFields(ioc: ThreatIndicator, emailData: any): DetailField[]
   }
   if (ioc.type === 'Domain') {
     const domainIntel = emailData?.infrastructure?.domainIntelligence?.find((d: any) => d.domain === ioc.value) || {};
+    const analysis = emailData?.domainAnalysis?.domains?.find((d: any) => d.domain === ioc.value);
+    // No analysis entry means it was never evaluated (unavailable), which is
+    // different from evaluated and not a look-alike.
+    const lookalikeResult = !analysis
+      ? null
+      : analysis.lookalikeOf
+      ? `Resembles ${analysis.lookalikeOf}`
+      : 'No look-alike detected';
     const parts = ioc.value.split('.');
     const tld = parts.length > 1 ? `.${parts[parts.length - 1]}` : null;
     return [
       { label: 'Domain', value: ioc.value },
       { label: 'TLD', value: tld },
-      { label: 'Look-alike / Similarity Result', value: ioc.tags?.includes('Lookalike') ? 'Flagged as look-alike domain' : null },
-      { label: 'DNS Information', value: null },
+      { label: 'Look-alike / Similarity Result', value: lookalikeResult },
+      { label: 'DNS Information', value: domainIntel.resolvedIps?.join(', ') || null },
       { label: 'MX Information', value: domainIntel.mxHosts?.join(', ') || null },
       { label: 'Domain Intelligence', value: domainIntel.registrar || null },
       domainAgeField(domainIntel.domainAgeDays ?? null),
@@ -212,7 +222,7 @@ function getIocDetailFields(ioc: ThreatIndicator, emailData: any): DetailField[]
     
     const senderDomain = emailData?.parsedEmail?.from?.[0]?.domain || '';
     const domainRelationship = hostname && senderDomain
-      ? hostname.endsWith(senderDomain)
+      ? isSameOrSubdomain(hostname, senderDomain)
         ? 'Matches sender domain'
         : 'External to sender domain'
       : null;
@@ -231,8 +241,7 @@ function getIocDetailFields(ioc: ThreatIndicator, emailData: any): DetailField[]
     { label: 'Value', value: ioc.value },
     { label: 'Classification', value: statusLabel(ioc.reputation) },
     { label: 'Evidence Source', value: ioc.source },
-    { label: 'First Seen', value: ioc.firstSeen },
-    { label: 'Last Seen', value: ioc.lastSeen },
+    { label: 'Extracted At', value: ioc.firstSeen },
   ];
 }
 
@@ -243,6 +252,7 @@ export function IndicatorsPage() {
   const [indicatorsSelectedEmailId, setIndicatorsSelectedEmailId] = useState<string | null>(
     (location.state as { emailId?: string } | null)?.emailId ?? null
   );
+  useRouteEmailId(setIndicatorsSelectedEmailId);
   const [filter, setFilter] = useState<string>('ALL');
   const [query, setQuery] = useState('');
   const [drawerIoc, setDrawerIoc] = useState<ThreatIndicator | null>(null);
@@ -251,9 +261,12 @@ export function IndicatorsPage() {
   const [liveIndicators, setLiveIndicators] = useState<ThreatIndicator[]>([]);
   const [isLoadingDetails, setIsLoadingDetails] = useState(false);
   const [detailsError, setDetailsError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     if (!indicatorsSelectedEmailId) {
+      setIsLoadingDetails(false);
+      setDetailsError(null);
       setActiveEmailData(null);
       setLiveIndicators([]);
       return;
@@ -284,7 +297,7 @@ export function IndicatorsPage() {
     return () => {
       cancelled = true;
     };
-  }, [indicatorsSelectedEmailId]);
+  }, [indicatorsSelectedEmailId, reloadKey]);
 
   const handleInvestigate = (emailId: string) => {
     setIndicatorsSelectedEmailId(emailId);
@@ -316,9 +329,7 @@ export function IndicatorsPage() {
 
   const stats = useMemo(() => ({
     total: liveIndicators.length,
-    malicious: liveIndicators.filter((i) => i.reputation === 'malicious').length,
     suspicious: liveIndicators.filter((i) => i.reputation === 'suspicious').length,
-    verified: liveIndicators.filter((i) => i.reputation === 'clean').length,
     unavailable: liveIndicators.filter((i) => i.reputation === 'unknown').length,
   }), [liveIndicators]);
 
@@ -346,19 +357,19 @@ export function IndicatorsPage() {
           Extracting indicators...
         </div>
       ) : detailsError ? (
-        <div className="flex items-center justify-center h-[500px] w-full text-accent-500 font-mono text-sm">
-          Error: {detailsError}
-        </div>
+        <DetailLoadError
+          message={detailsError}
+          onRetry={() => setReloadKey((k) => k + 1)}
+          onBack={() => setIndicatorsSelectedEmailId(null)}
+        />
       ) : !activeEmailData ? (
         <InvestigationWorkspace onInvestigate={(e: any) => handleInvestigate(e.id)} renderPreview={renderIndicatorsPreview} />
       ) : (
         <div key={activeEmailData.emailId} className="animate-fade-in">
-          <div className="grid grid-cols-5 gap-4 mb-6">
+          <div className="grid grid-cols-3 gap-4 mb-6">
             <StatCard label="Total IOCs" value={stats.total} />
-            <StatCard label="Malicious" value={stats.malicious} variant="danger" />
-            <StatCard label="Suspicious" value={stats.suspicious} variant="warning" />
-            <StatCard label="Verified" value={stats.verified} variant="success" />
-            <StatCard label="Unavailable" value={stats.unavailable} />
+            <StatCard label="Flagged suspicious" value={stats.suspicious} variant="warning" />
+            <StatCard label="Not assessed" value={stats.unavailable} />
           </div>
 
           <div className="flex items-center gap-3 mb-4">
@@ -494,8 +505,7 @@ function IocDetailDrawer({ ioc, emailData, onClose }: { ioc: ThreatIndicator; em
 
           <SectionLabel className="block mb-2.5">Timeline</SectionLabel>
           <div className="grid grid-cols-2 gap-3 mb-5">
-            <PreviewField label="First Seen" value={ioc.firstSeen} mono />
-            <PreviewField label="Last Seen" value={ioc.lastSeen} mono />
+            <PreviewField label="Extracted At" value={ioc.firstSeen} mono />
           </div>
 
           {ioc.tags?.length > 0 && (
